@@ -129,7 +129,7 @@ The primary target hardware is the 7-inch Frameo digital photo frame -- a $40 de
 
 ### Music
 
-- **Smooth jazz streaming** via FalconTechnix API -- 77+ tracks including the complete Trammell Starks "Music for Local Forecast" library
+- **Smooth jazz streaming** via FalconTechnix API -- 77+ tracks including the complete Trammell Starks "Music for Local Forecast" library, optimized for low-bandwidth streaming at 128kbps CBR. Replaces the original archive.org sources which streamed at much higher bitrates and had Weather Channel announcer voices baked into some tracks
 - **Trammell Starks collection** -- 39 tracks across 3 CDs, the original smooth jazz composed exclusively for The Weather Channel (debut January 1, 1996)
 - **Continuous background playback** -- smooth jazz plays behind all weather displays, ducking during voice announcements
 - **Stream quality selection** -- 128kbps (Low) or 320kbps (High)
