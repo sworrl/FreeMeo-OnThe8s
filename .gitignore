@@ -1,0 +1,153 @@
+# =============================================================================
+# On the 8's — .gitignore
+# =============================================================================
+
+# ---------------------
+# Android build outputs
+# ---------------------
+*/build/
+*.apk
+!apks/archive/**/*.apk
+!apks/current/**/*.apk
+.gradle/
+*.aab
+
+# ---------------------
+# Gradle & local config
+# ---------------------
+local.properties
+**/local.properties
+gradle.properties.bak
+
+# ---------------------
+# Java / Kotlin
+# ---------------------
+*.class
+*.jar
+*.war
+hs_err_pid*.log
+replay_pid*.log
+
+# ---------------------
+# IDE files
+# ---------------------
+.idea/
+*.iml
+.vscode/
+*.code-workspace
+
+# ---------------------
+# OS files
+# ---------------------
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.Spotlight-V100
+.Trashes
+
+# ---------------------
+# Node.js
+# ---------------------
+node_modules/
+npm-debug.log*
+yarn-error.log*
+package-lock.json
+dist/
+
+# ---------------------
+# Python
+# ---------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.voice_venv/
+.photo_venv/
+.venv/
+venv/
+
+# ---------------------
+# Secrets & signing
+# ---------------------
+*.keystore
+*.jks
+*.pem
+!certs/*.pem
+signing.properties
+keystore.properties
+
+# ---------------------
+# Firmware backup (keep directory, ignore large images)
+# ---------------------
+firmware_backup/*.img
+firmware_backup/*.gz
+firmware_backup/*.bin
+firmware_backup/ramdisk_contents/
+
+# ---------------------
+# Firmware downloads (nougat / oreo experiments)
+# ---------------------
+firmware_nougat/*.7z
+firmware_nougat/*_extract/
+firmware_nougat/*.img
+firmware_nougat/*.gz
+
+# ---------------------
+# Kernel build (full kernel source tree)
+# ---------------------
+kernel_build/kernel/
+
+# ---------------------
+# Music library (large binary files)
+# ---------------------
+music/
+music-archive-320kbps/
+music-archive-320kbps.tar.gz
+
+# ---------------------
+# Voice clip intermediate files
+# ---------------------
+voice_clips/raw/
+voice_clips/output/
+voice_clips/converted/
+voice_clips/rvc_model/
+voice_clips/__pycache__/
+# KEEP: generate_v4.py, rvc_convert.py, clip_manifest_v4.json, README.md
+
+# ---------------------
+# Reference videos (large binaries)
+# ---------------------
+reference/*.mp4
+
+# ---------------------
+# APK build outputs (archive and current are tracked)
+# ---------------------
+apks/current/debug/
+apks/current/release/
+
+# ---------------------
+# Decompiled source (legal gray area)
+# ---------------------
+frameo_analysis/decompiled/
+frameo_analysis/frameo.apk
+
+# ---------------------
+# Backups & temporary directories
+# ---------------------
+_backups/
+backups/
+_downloads/
+/tmp/
+*.tmp
+*.log
+
+# ---------------------
+# ADB / Android debug keys
+# ---------------------
+.android/
+
+# ---------------------
+# Claude / AI assistant
+# ---------------------
+.claude/
