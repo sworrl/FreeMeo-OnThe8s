@@ -583,3 +583,61 @@ overlayImageView.animate()
 - Feature-modular architecture: `feature/slideshow`, `feature/gallery`, `feature/calendar`, `feature/collage`, `feature/weather`, `feature/backup`, etc.
 - Clean separation between `core/` (infrastructure) and `feature/` (UI features)
 - Uses Kotlin coroutines (`_COROUTINE` package, kotlinx.coroutines) despite source appearing as Java (Kotlin compiled)
+
+---
+
+## FRAMEO PHONE APP (net.frameo.app) — Companion Analysis
+
+**APK Size:** 32MB (base) + 11MB (arm64 native libs)
+**Decompiled Classes:** 18,345 Java files
+
+### Architecture
+- **SDG Protocol** (Trifork MDG) — same P2P/relay system as the frame app
+  - `SDGController.java` — manages connections to frames
+  - `SdgLibFrameoClient.java` — protocol client implementation
+  - `SdgServerGroup.java` — server selection with geographic distribution
+
+### Photo Sending Flow
+- `SendFlowViewModel.java` — orchestrates the photo send process
+- `AGalleryPicker.java` — custom gallery picker for selecting photos
+- `FrameMediaRepository.java` — manages media items and transfer state
+- `MediaDisplayView.java` — preview display before sending
+- Photos are selected → cropped/adjusted → sent via SDG protocol to paired frames
+
+### Subscription Model (Frameo Plus)
+- `CloudBackupHelper.java` — cloud backup feature (paid)
+- Subscription SKU: `frameo_plus_subscription` (Google Play billing)
+- Features: cloud backup, calendar integration, video support
+
+### Calendar Integration
+- Google Calendar via OAuth2 (`googleapis.com/auth/calendar.readonly`)
+- Microsoft Outlook via OAuth2 (`login.microsoftonline.com`)
+- Calendar events displayed on the frame alongside photos
+
+### Permissions
+| Permission | Purpose |
+|-----------|---------|
+| INTERNET | Network access for SDG protocol |
+| CAMERA | Take photo to send directly |
+| CHANGE_WIFI_MULTICAST_STATE | LAN discovery of frames |
+| ACCESS_WIFI_STATE | Local network frame detection |
+| READ_MEDIA_IMAGES/VIDEO | Photo gallery access |
+| FOREGROUND_SERVICE_DATA_SYNC | Background photo transfers |
+| BILLING | Frameo Plus subscription |
+| C2DM/RECEIVE | Push notifications |
+
+### Security Notes (Phone App)
+- Uses same SDG relay servers as frame app
+- Google/Microsoft OAuth tokens stored locally
+- Firebase analytics present (same as frame app)
+- Push notification via GCM/FCM
+- No obvious data exfiltration beyond standard analytics
+- Calendar data synced to frame — potential privacy concern if frame is shared
+
+### Key Differences from Frame App
+- No Realm database — uses standard Android data model
+- No RenderScript — photo processing done server-side or with Glide
+- Has billing/subscription logic (frame doesn't)
+- OAuth integration for calendar providers
+- Custom gallery picker instead of system picker
+

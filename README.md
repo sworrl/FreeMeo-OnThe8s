@@ -5,7 +5,7 @@
 <h1 align="center">On the 8's &mdash; Weather On The 8's</h1>
 
 <p align="center">
-  <em>A retro Weather Channel experience for Android, built on the WeatherStar 4000+ platform</em>
+  <em>A retro Weather Channel experience for Android, built on the WeatherStar-inspired platform</em>
 </p>
 
 <p align="center">
@@ -13,7 +13,7 @@
   <a href="#supported-platforms"><img src="https://img.shields.io/badge/Android-6.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 6.0+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-orange" alt="GPL-3.0 License"></a>
   <img src="https://img.shields.io/badge/built%20with-Kotlin-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin">
-  <img src="https://img.shields.io/badge/engine-ws4kp-yellow" alt="ws4kp Engine">
+  <img src="https://img.shields.io/badge/engine-On the 8's engine-yellow" alt="On the 8's engine Engine">
 </p>
 
 <p align="center">
@@ -30,9 +30,9 @@
 
 ## About
 
-**On the 8's** is a kiosk weather display app inspired by The Weather Channel's classic "Local on the 8's" segment. It turns any Android device into a faithful recreation of the iconic automated weather broadcast, complete with WeatherStar 4000+ retro graphics, smooth jazz music, and Allen Jackson AI voice announcements.
+**On the 8's** is a kiosk weather display app inspired by The Weather Channel's classic "Local on the 8's" segment. It turns any Android device into a faithful recreation of the iconic automated weather broadcast, complete with WeatherStar-inspired retro graphics, smooth jazz music, and Allen Jackson AI voice announcements.
 
-Built on Matt Walsh's [ws4kp (WeatherStar 4000+)](https://github.com/netbymatt/ws4kp) display engine, the app delivers pixel-perfect classic TWC graphics rendered in a WebView, with a native Kotlin shell providing voice narration, music streaming via the FalconTechnix API, Google Photos slideshow integration, and encrypted API key management.
+Built on Matt Walsh's [On the 8's engine (WeatherStar-inspired)](https://github.com/netbymatt/On the 8's engine) display engine, the app delivers pixel-perfect classic TWC graphics rendered in a WebView, with a native Kotlin shell providing voice narration, music streaming via the FalconTechnix API, Google Photos slideshow integration, and encrypted API key management.
 
 The primary target hardware is the 7-inch Frameo digital photo frame -- a $40 device that becomes a dedicated, always-on weather display requiring zero interaction after setup. On the 8's also runs on phones, tablets, Android TV, and Android Auto.
 
@@ -181,7 +181,7 @@ The primary target hardware is the 7-inch Frameo digital photo frame -- a $40 de
 |                                                           |
 |  +------------------+  +------------------------------+   |
 |  | MainActivity     |  | WebView                      |   |
-|  | (Kiosk Shell)    |  | (ws4kp WeatherStar Engine)   |   |
+|  | (Kiosk Shell)    |  | (On the 8's engine WeatherStar Engine)   |   |
 |  |                  |  |                              |   |
 |  | - Boot receiver  |  | - Weather graphics rendering |   |
 |  | - Touch handler  |  | - Display cycle management   |   |
@@ -217,9 +217,9 @@ The primary target hardware is the 7-inch Frameo digital photo frame -- a $40 de
 
 ### Design Principles
 
-- **WebView-based rendering**: The ws4kp (WeatherStar 4000+) core display engine runs inside a hardware-accelerated WebView. All weather graphics are rendered identically to the original browser-based ws4kp.
+- **WebView-based rendering**: The On the 8's engine (WeatherStar-inspired) core display engine runs inside a hardware-accelerated WebView. All weather graphics are rendered identically to the original browser-based On the 8's engine.
 - **Native Kotlin bridge**: Android-native services handle TTS playback, GPS location, music streaming, photo slideshows, and encrypted storage -- capabilities that cannot run inside a WebView sandbox.
-- **Custom JS overlay system**: Six JavaScript files injected into the WebView extend ws4kp with On the 8's features:
+- **Custom JS overlay system**: Six JavaScript files injected into the WebView extend On the 8's engine with On the 8's features:
   - `customize.js` -- viewport scaling, branding, dynamic backgrounds, CSS injection
   - `overlay.js` -- CRT/VCR effects, boot screen, ticker bar
   - `displays.js` -- additional screens (AQI, pollen, webcams, radar map)
@@ -259,7 +259,7 @@ src/retroweather/app/src/main/assets/
   settings.js                  Settings bridge (JS <-> Kotlin)
   location.js                  Location detection bridge
   voice/                       839+ Allen Jackson RVC voice clips (bundled subset)
-  ws4kp/                       WeatherStar 4000+ engine (HTML/CSS/JS)
+  On the 8's engine/                       WeatherStar-inspired engine (HTML/CSS/JS)
   branding/                    Boot logos and TWC branding assets
   css/                         CRT effects, boot screen, forecast styles
 ```
@@ -269,7 +269,7 @@ src/retroweather/app/src/main/assets/
 | Component | Technology |
 |-----------|-----------|
 | App platform | Android (Kotlin), minSdk 21, targetSdk 35 |
-| Weather display | ws4kp (WeatherStar 4000+) via WebView |
+| Weather display | On the 8's engine (WeatherStar-inspired) via WebView |
 | Voice synthesis | Piper TTS (neural) -> RVC v2 (Allen Jackson model) |
 | Encryption | Google Tink (ChaCha20-Poly1305 / AES-256-GCM) |
 | Location | Google Play Services FusedLocationProvider |
@@ -282,7 +282,7 @@ src/retroweather/app/src/main/assets/
 
 On the 8's stands on the shoulders of several open source projects and community efforts:
 
-- **Forked from [netbymatt/ws4kp](https://github.com/netbymatt/ws4kp)** -- Matt Walsh's WeatherStar 4000+ simulator, the core display engine that renders all weather graphics
+- **Forked from [netbymatt/On the 8's engine](https://github.com/netbymatt/On the 8's engine)** -- Matt Walsh's WeatherStar-inspired simulator, the core display engine that renders all weather graphics
 - **Inspired by [cyberbalsa/retroweather](https://github.com/cyberbalsa/retroweather)** -- CRT scanline and VCR recording visual effects reference
 - **Voice model**: Allen Jackson (TWC IntelliStar era) via RVC v2, trained on recordings from 101soundboards.com
 - **Music**: Trammell Starks "Music for Local Forecast" smooth jazz collection + FalconTechnix streaming library (77+ tracks)
@@ -489,7 +489,7 @@ frameo_mod/
       app/
         src/main/
           java/com/weatherstartv/   Kotlin source files (15 classes)
-          assets/                   ws4kp engine + JS overlays + voice clips
+          assets/                   On the 8's engine engine + JS overlays + voice clips
           res/                      Android resources (layouts, drawables, values)
         build.gradle                App-level build config
       build.gradle                  Project-level build config
@@ -686,7 +686,7 @@ Submit device telemetry every 15--30 minutes while the app is active. All fields
 ## Credits & Acknowledgments
 
 ### Matt Walsh
-Creator of **[ws4kp (WeatherStar 4000+)](https://github.com/netbymatt/ws4kp)** -- the WeatherStar 4000 display engine that is the foundation this entire project is built upon. His pixel-perfect recreation of the classic TWC graphics is what gives On the 8's its authentic retro feel.
+Creator of **[On the 8's engine (WeatherStar-inspired)](https://github.com/netbymatt/On the 8's engine)** -- the WeatherStar 4000 display engine that is the foundation this entire project is built upon. His pixel-perfect recreation of the classic TWC graphics is what gives On the 8's its authentic retro feel.
 
 ### Falcon Technix
 Developer of the On the 8's Android app, music streaming API, and Vocal Local voice system. The server infrastructure that ties everything together.
@@ -741,7 +741,7 @@ For those interested in the history and music of The Weather Channel:
 
 This project is licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE) for the full text.
 
-The ws4kp (WeatherStar 4000+) engine by Matt Walsh is licensed under the MIT License.
+The On the 8's engine (WeatherStar-inspired) engine by Matt Walsh is licensed under the MIT License.
 
 Trammell Starks' "Music for Local Forecast" recordings are streamed from the Internet Archive and are used in accordance with their preservation and access policies.
 
