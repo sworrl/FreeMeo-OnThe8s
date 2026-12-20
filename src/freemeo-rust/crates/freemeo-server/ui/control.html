@@ -60,11 +60,15 @@ a{color:#4fc3f7}
 
   <div class="card">
     <h2>Voice &amp; Audio</h2>
-    <div class="row">
+    <div class="meta" id="voice-info">Loading voice clips...</div>
+    <div class="row" style="margin-top:8px">
       <button onclick="post('/api/music/play')">Music Play</button>
       <button onclick="post('/api/music/pause')">Music Pause</button>
       <button onclick="post('/api/music/next')">Next Track</button>
       <button class="warn" onclick="post('/api/voice/stop')">Stop Voice</button>
+    </div>
+    <div class="row">
+      <button onclick="post('/api/voice/speak-weather')">Speak Current Weather (Allen Jackson)</button>
     </div>
     <label for="speak-text">Speak Announcement</label>
     <input id="speak-text" placeholder="Now it's time for your Local on the 8's">
@@ -195,6 +199,9 @@ function refresh(){
     if(st.lon) document.getElementById('lon').value = st.lon;
     if(st.crt_enabled) document.getElementById('crt').value = st.crt_enabled;
     if(st.broadcast_era) document.getElementById('era').value = st.broadcast_era;
+  }).catch(function(){});
+  fetch('/api/voice/status').then(function(r){ return r.json(); }).then(function(v){
+    document.getElementById('voice-info').textContent = 'Allen Jackson MP3s: ' + (v.mp3_count || 0) + ' | Lexicon phrases: ' + (v.phrase_count || 0) + (v.speaking ? ' | SPEAKING' : '');
   }).catch(function(){});
 }
 refresh();

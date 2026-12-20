@@ -57,6 +57,11 @@ impl AppState {
                 Err(e) => warn!("Failed to load voice manifest: {e}"),
             }
         }
+        let voice_dir = cfg.assets_dir.join("voice");
+        if voice_dir.is_dir() {
+            let mp3s = voice.set_voice_dir(&voice_dir);
+            info!("Loaded Allen voice MP3s: {mp3s}");
+        }
 
         let http = reqwest::Client::builder()
             .pool_max_idle_per_host(2)

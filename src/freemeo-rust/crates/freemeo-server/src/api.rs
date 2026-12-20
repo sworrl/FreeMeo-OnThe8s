@@ -77,7 +77,11 @@ pub fn shared_routes(state: Arc<AppState>) -> Router {
         .route("/api/music/volume", post(handle_music_volume))
         .route("/api/speak", post(handle_speak))
         .route("/api/voice/status", get(handle_voice_status))
+        .route("/api/voice/active", get(handle_voice_active))
+        .route("/api/voice/ack", post(handle_voice_ack))
+        .route("/api/voice/speak-weather", post(handle_speak_weather))
         .route("/api/voice/stop", post(handle_voice_stop))
+        .route("/voice/*file", get(handle_voice_file))
         .route("/api/photos/status", get(handle_photos_status))
         .route("/api/photos/list", get(handle_photos_list))
         .route("/api/photos/next", post(handle_photos_next))
@@ -532,8 +536,10 @@ async fn handle_music_volume(State(s): State<Arc<AppState>>, Json(b): Json<Value
 
 #[derive(Deserialize)]
 struct SpeakBody {
+    #[serde(default)]
     text: String,
     trigger: Option<String>,
+    clips: Option<Vec<String>>,
 }
 
 async fn handle_speak(State(s): State<Arc<AppState>>, Json(b): Json<SpeakBody>) -> Json<Value> {
@@ -544,17 +550,92 @@ async fn handle_speak(State(s): State<Arc<AppState>>, Json(b): Json<SpeakBody>) 
         Some("alarm") => SpeakTrigger::Alarm,
         _ => SpeakTrigger::Manual,
     };
-    let outcome = s.voice.speak(&b.text, trigger, &s.settings);
-    // Simulate clip sequence completion cleanly in headless mode so state returns to idle.
+    let outcome = if let Some(ref clips) = b.clips {
+        s.voice.speak_clips(clips, &b.text, trigger, &s.settings)
+    } else {
+        s.voice.speak(&b.text, trigger, &s.settings)
+    };
     if outcome.accepted {
         let s2 = s.clone();
         let gen = outcome.generation;
         tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+            tokio::time::sleep(std::time::Duration::from_secs(25)).await;
             s2.voice.finish(gen);
         });
     }
     Json(serde_json::to_value(outcome).unwrap_or_else(|_| json!({})))
+}
+
+async fn handle_speak_weather(State(s): State<Arc<AppState>>) -> Json<Value> {
+    let w = s.weather.current();
+    let clips = s.voice.build_current_weather_clips(&w);
+    let label = format!(
+        "Current conditions {} degrees {} in {}, {}",
+        w.temp, w.condition, w.city, w.state
+    );
+    let outcome = s
+        .voice
+        .speak_clips(&clips, &label, SpeakTrigger::Manual, &s.settings);
+    if outcome.accepted {
+        let s2 = s.clone();
+        let gen = outcome.generation;
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(25)).await;
+            s2.voice.finish(gen);
+        });
+    }
+    Json(serde_json::to_value(outcome).unwrap_or_else(|_| json!({})))
+}
+
+async fn handle_voice_active(State(s): State<Arc<AppState>>) -> Json<Value> {
+    Json(json!({
+        "active": s.voice.active_playback(),
+        "generation": s.voice.generation(),
+        "muted": s.voice.is_muted() || s.settings.is_truthy("voice_muted"),
+        "mp3_count": s.voice.mp3_count(),
+    }))
+}
+
+#[derive(Deserialize)]
+struct VoiceAckBody {
+    generation: u64,
+}
+
+async fn handle_voice_ack(
+    State(s): State<Arc<AppState>>,
+    Json(b): Json<VoiceAckBody>,
+) -> Json<Value> {
+    s.voice.finish(b.generation);
+    Json(json!({ "status": "ok", "generation": b.generation }))
+}
+
+async fn handle_voice_file(
+    State(s): State<Arc<AppState>>,
+    Path(file): Path<String>,
+) -> Response {
+    let rel = file.trim_start_matches('/');
+    let path = if rel == "eas_tone.mp3" {
+        s.cfg.assets_dir.join("eas_tone.mp3")
+    } else {
+        match s.voice.resolve_voice_file(rel) {
+            Ok(p) => p,
+            Err(_) => return (StatusCode::NOT_FOUND, "voice clip not found").into_response(),
+        }
+    };
+    if !path.is_file() {
+        return (StatusCode::NOT_FOUND, "voice clip not found").into_response();
+    }
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, "audio/mpeg"),
+                (header::CACHE_CONTROL, "public, max-age=86400"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, "read error").into_response(),
+    }
 }
 
 async fn handle_voice_status(State(s): State<Arc<AppState>>) -> Json<Value> {

@@ -165,3 +165,8 @@ target/
 src/freemeo-android/app/src/main/jniLibs/**/*.so
 src/freemeo-android/build/
 src/freemeo-android/app/build/
+
+# ---------------------
+# Bundled voice MP3 library (40 MB local, kept out of git)
+# ---------------------
+src/freemeo-frame/assets/voice/

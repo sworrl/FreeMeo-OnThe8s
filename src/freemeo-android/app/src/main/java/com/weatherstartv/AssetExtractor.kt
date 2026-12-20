@@ -10,7 +10,7 @@ import java.util.ArrayDeque
  * once per APK versionCode.
  */
 object AssetExtractor {
-    private const val MAX_ENTRIES = 2000
+    private const val MAX_ENTRIES = 6000
     private const val BUFFER_BYTES = 16384
 
     fun ensureExtracted(context: Context, versionCode: Int): File {
@@ -22,7 +22,7 @@ object AssetExtractor {
         outRoot.mkdirs()
 
         val am = context.assets
-        val roots = arrayOf("onthe8s", "plugins", "voice_manifest_v4.json")
+        val roots = arrayOf("onthe8s", "plugins", "voice", "voice_manifest_v4.json", "eas_tone.mp3")
         val queue = ArrayDeque<String>()
         for (r in roots) {
             queue.add(r)

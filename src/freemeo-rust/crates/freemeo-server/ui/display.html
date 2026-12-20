@@ -280,6 +280,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#fff;font
       <button onclick="showClassic()">WS4000 [C]</button>
       <button onclick="showPlugin('youtube-channel')">Fog-Bank [1]</button>
       <button onclick="showPlugin('kvn-aust')">KVN AUST [2]</button>
+      <button onclick="speakWeather()">Voice [V]</button>
       <button onclick="triggerBumper()">Bumper [B]</button>
       <button onclick="toggleDial()">Dial [D]</button>
       <button onclick="toggleCrt()">CRT</button>
@@ -854,6 +855,58 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#fff;font
     fetch('/api/settings/set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({crt_enabled:String(on)})});
   };
 
+  // Allen Jackson sequential MP3 queue player (80ms gap, generation-checked)
+  var voiceAudio = new Audio();
+  var activeVoiceGen = 0;
+  var playingVoiceGen = 0;
+  var voiceTimer = null;
+
+  function stopVoicePlayer(){
+    activeVoiceGen = 0;
+    if(voiceTimer){ clearTimeout(voiceTimer); voiceTimer = null; }
+    try { voiceAudio.pause(); voiceAudio.currentTime = 0; } catch(e){}
+  }
+
+  function playVoiceQueue(gen, urls){
+    if(!urls || !urls.length) return;
+    stopVoicePlayer();
+    activeVoiceGen = gen;
+    playingVoiceGen = gen;
+    var idx = 0;
+    function playNext(){
+      if(activeVoiceGen !== gen) return;
+      if(idx >= urls.length){
+        activeVoiceGen = 0;
+        fetch('/api/voice/ack',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({generation:gen})}).catch(function(){});
+        return;
+      }
+      voiceAudio.src = urls[idx++];
+      voiceAudio.onended = function(){ voiceTimer = setTimeout(playNext, 80); };
+      voiceAudio.onerror = function(){ voiceTimer = setTimeout(playNext, 40); };
+      var pr = voiceAudio.play();
+      if(pr && pr.catch) pr.catch(function(){ stopVoicePlayer(); });
+    }
+    playNext();
+  }
+
+  window.speakWeather=function(){
+    fetch('/api/voice/speak-weather',{method:'POST'}).then(function(r){ return r.json(); }).then(function(j){
+      if(j && j.accepted && j.clip_urls && j.clip_urls.length){ playVoiceQueue(j.generation, j.clip_urls); }
+    }).catch(function(){});
+  };
+
+  function pollVoice(){
+    fetch('/api/voice/active').then(function(r){ return r.json(); }).then(function(v){
+      if(v.muted || !v.active){
+        if(activeVoiceGen && v.generation !== activeVoiceGen) stopVoicePlayer();
+        return;
+      }
+      if(v.active.generation !== playingVoiceGen && v.active.clip_urls && v.active.clip_urls.length){
+        playVoiceQueue(v.active.generation, v.active.clip_urls);
+      }
+    }).catch(function(){});
+  }
+
   window.addEventListener('message', function(ev){ if(ev.data&&ev.data.type==='pluginDone') switchView('PHOTO'); });
   document.addEventListener('keydown', function(e){
     var k=e.key.toLowerCase();
@@ -863,6 +916,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#fff;font
     else if(k==='1') window.showPlugin('youtube-channel');
     else if(k==='2') window.showPlugin('kvn-aust');
     else if(k==='b') window.triggerBumper();
+    else if(k==='v') window.speakWeather();
     else if(k==='d') window.toggleDial();
     else if(k==='arrowright') window.nextSlide();
     else if(k==='arrowleft') window.prevSlide();
@@ -882,7 +936,9 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#fff;font
   }
   setInterval(applyDomState,1000);
   setInterval(poll,15000);
+  setInterval(pollVoice,2000);
   poll();
+  pollVoice();
   ensureRaf();
 })();
 </script>
