@@ -29,7 +29,11 @@ Copy-Item -Force (Join-Path $rustRoot "target\aarch64-linux-android\release\libf
 Write-Host "==> Building Android APK..."
 Push-Location $root
 try {
-    & "$root\gradlew.bat" assembleRelease
+    if (Test-Path "$root\gradlew.bat") {
+        & "$root\gradlew.bat" assembleRelease
+    } else {
+        & "$env:JAVA_HOME\bin\java.exe" -cp "$root\gradle\wrapper\gradle-wrapper.jar" org.gradle.wrapper.GradleWrapperMain assembleRelease
+    }
     if ($LASTEXITCODE -ne 0) { throw "Gradle assembleRelease failed" }
 } finally {
     Pop-Location

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -20,6 +21,41 @@ use crate::display::display_index;
 use crate::state::AppState;
 
 const CONTROL_HTML: &str = include_str!("../ui/control.html");
+const MAX_PROXY_BYTES: usize = 8 * 1024 * 1024;
+const APPASSETS_PREFIX: &str = "https://appassets.androidplatform.net/assets/";
+const KIOSK_INJECT_SCRIPTS: [&str; 6] = [
+    "/assets/location.js",
+    "/assets/music.js",
+    "/assets/settings.js",
+    "/assets/displays.js",
+    "/assets/overlay.js",
+    "/assets/weather-bridge.js",
+];
+
+fn proxy_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        let policy = reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 3 {
+                return attempt.stop();
+            }
+            let url = attempt.url();
+            let host = url.host_str().map(|h| h.to_ascii_lowercase()).unwrap_or_default();
+            if url.scheme() == "https" && is_allowed_proxy_host(&host) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        });
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(20))
+            .redirect(policy)
+            .user_agent("WeatherStarKiosk/1.0")
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
 
 pub fn router(state: Arc<AppState>) -> Router {
     let cors = CorsLayer::new()
@@ -104,6 +140,17 @@ pub fn shared_routes(state: Arc<AppState>) -> Router {
         .route("/api/pair/devices", get(handle_pair_devices))
         .route("/api/pair/revoke", post(handle_pair_revoke))
         .route("/api/pair/verify", get(handle_pair_verify))
+        .route("/api/proxy", get(handle_proxy))
+        .route("/api/android-bridge.js", get(handle_android_bridge))
+        .route("/api/weather-url", get(handle_weather_url))
+        .route("/api/merged-weather", get(handle_merged_weather))
+        .route("/weather", get(handle_weather_page))
+        .route("/assets/*file", get(handle_root_asset))
+        .route("/data/*file", get(handle_core_data_asset))
+        .route("/scripts/*file", get(handle_core_scripts_asset))
+        .route("/images/*file", get(handle_core_images_asset))
+        .route("/resources/*file", get(handle_core_resources_asset))
+        .route("/fonts/*file", get(handle_core_fonts_asset))
         .route("/onthe8s/*file", get(handle_onthe8s_asset))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .with_state(state)
@@ -878,23 +925,589 @@ async fn handle_pair_verify(State(s): State<Arc<AppState>>) -> Json<Value> {
     }))
 }
 
+async fn handle_weather_page(State(s): State<Arc<AppState>>) -> Response {
+    serve_onthe8s_index(&s).await
+}
+
+async fn handle_root_asset(
+    State(s): State<Arc<AppState>>,
+    Path(file): Path<String>,
+) -> Response {
+    serve_static_asset(&s.cfg.assets_dir, &file, true).await
+}
+
+async fn handle_core_data_asset(
+    State(s): State<Arc<AppState>>,
+    Path(file): Path<String>,
+) -> Response {
+    let base = s.cfg.assets_dir.join("onthe8s").join("data");
+    serve_static_asset(&base, &file, false).await
+}
+
+async fn handle_core_scripts_asset(
+    State(s): State<Arc<AppState>>,
+    Path(file): Path<String>,
+) -> Response {
+    let base = s.cfg.assets_dir.join("onthe8s").join("scripts");
+    serve_static_asset(&base, &file, true).await
+}
+
+async fn handle_core_images_asset(
+    State(s): State<Arc<AppState>>,
+    Path(file): Path<String>,
+) -> Response {
+    let base = s.cfg.assets_dir.join("onthe8s").join("images");
+    serve_static_asset(&base, &file, false).await
+}
+
+async fn handle_core_resources_asset(
+    State(s): State<Arc<AppState>>,
+    Path(file): Path<String>,
+) -> Response {
+    let base = s.cfg.assets_dir.join("onthe8s").join("resources");
+    serve_static_asset(&base, &file, true).await
+}
+
+async fn handle_core_fonts_asset(
+    State(s): State<Arc<AppState>>,
+    Path(file): Path<String>,
+) -> Response {
+    let base = s.cfg.assets_dir.join("onthe8s").join("fonts");
+    serve_static_asset(&base, &file, false).await
+}
+
 async fn handle_onthe8s_asset(
     State(s): State<Arc<AppState>>,
     Path(file): Path<String>,
 ) -> Response {
     let rel = file.trim_start_matches('/');
-    if rel.contains("..") {
-        return (StatusCode::BAD_REQUEST, "bad path").into_response();
+    if rel.is_empty() || rel == "index.html" {
+        return serve_onthe8s_index(&s).await;
     }
-    let rel = if rel.is_empty() { "index.html" } else { rel };
-    let path = s.cfg.assets_dir.join("onthe8s").join(rel);
+    let base = s.cfg.assets_dir.join("onthe8s");
+    serve_static_asset(&base, rel, true).await
+}
+
+fn sanitize_rel_path(raw: &str) -> Option<&str> {
+    let rel = raw.trim_start_matches('/');
+    if rel.is_empty() || rel.contains("..") || rel.contains('\\') || rel.contains('\0') {
+        return None;
+    }
+    Some(rel)
+}
+
+async fn serve_static_asset(base: &std::path::Path, raw_rel: &str, rewrite_appassets: bool) -> Response {
+    let Some(rel) = sanitize_rel_path(raw_rel) else {
+        return (StatusCode::BAD_REQUEST, "bad path").into_response();
+    };
+    let path = base.join(rel);
     if !path.is_file() {
         return (StatusCode::NOT_FOUND, "not found").into_response();
     }
+    let mime = mime_for(rel);
+    if rewrite_appassets && (rel.ends_with(".js") || rel.ends_with(".html") || rel.ends_with(".css")) {
+        match tokio::fs::read_to_string(&path).await {
+            Ok(text) => {
+                let rewritten = text.replace(APPASSETS_PREFIX, "/assets/");
+                return ([(header::CONTENT_TYPE, mime)], rewritten).into_response();
+            }
+            Err(_) => {
+                // Fall back to raw bytes if non-UTF-8
+            }
+        }
+    }
     match tokio::fs::read(&path).await {
-        Ok(bytes) => ([(header::CONTENT_TYPE, mime_for(rel))], bytes).into_response(),
+        Ok(bytes) => ([(header::CONTENT_TYPE, mime)], bytes).into_response(),
         Err(_) => (StatusCode::NOT_FOUND, "read error").into_response(),
     }
+}
+
+async fn serve_onthe8s_index(s: &AppState) -> Response {
+    let path = s.cfg.assets_dir.join("onthe8s").join("index.html");
+    let raw = match tokio::fs::read_to_string(&path).await {
+        Ok(t) => t,
+        Err(_) => return (StatusCode::NOT_FOUND, "onthe8s/index.html not found").into_response(),
+    };
+    let mut html = raw.replace(APPASSETS_PREFIX, "/assets/");
+    let head_inject = concat!(
+        r#"<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000;}</style>"#,
+        r#"<script src="/api/android-bridge.js"></script>"#,
+    );
+    if let Some(pos) = html.find("<head>") {
+        html.insert_str(pos + 6, head_inject);
+    } else {
+        html.insert_str(0, head_inject);
+    }
+    let scripts_json = serde_json::to_string(&KIOSK_INJECT_SCRIPTS).unwrap_or_else(|_| "[]".into());
+    let tail_inject = format!(
+        r#"<script>(function(){{
+if(window.__kioskOK)return;
+window.__kioskOK=true;
+var list={scripts_json};
+function loadNext(i){{
+  if(i>=list.length)return;
+  var s=document.createElement('script');
+  s.type='text/javascript';
+  s.src=list[i];
+  s.onload=function(){{loadNext(i+1);}};
+  s.onerror=function(){{console.warn('[kiosk] failed to load',list[i]);loadNext(i+1);}};
+  (document.head||document.documentElement).appendChild(s);
+}}
+if(document.readyState==='complete'){{loadNext(0);}}
+else{{window.addEventListener('load',function(){{loadNext(0);}});}}
+}})();</script>"#
+    );
+    if let Some(pos) = html.rfind("</body>") {
+        html.insert_str(pos, &tail_inject);
+    } else {
+        html.push_str(&tail_inject);
+    }
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
+}
+
+fn format_minutes_12h(minutes: i32) -> String {
+    let m = minutes.rem_euclid(1440);
+    let h24 = m / 60;
+    let mm = m % 60;
+    let (h12, ap) = match h24 {
+        0 => (12, "AM"),
+        1..=11 => (h24, "AM"),
+        12 => (12, "PM"),
+        _ => (h24 - 12, "PM"),
+    };
+    format!("{h12}:{mm:02} {ap}")
+}
+
+fn build_merged_weather_json(s: &AppState) -> Value {
+    let w = s.weather.current();
+    let sw = s.space_weather.current();
+    let clock = build_clock_state(&s.settings, w.clone(), sw.clone());
+    let hourly_temps: Vec<i32> = w.hourly.iter().map(|h| h.temp_f).collect();
+    let hourly_precip: Vec<i32> = w.hourly.iter().map(|h| h.precip_prob).collect();
+    let hourly_labels: Vec<String> = w.hourly.iter().map(|h| h.label.clone()).collect();
+    let (today_day, today_cond, today_hi, today_lo) = match w.extended.first() {
+        Some(d) => (d.day.clone(), d.condition.clone(), d.high_f.to_string(), d.low_f.to_string()),
+        None => (String::new(), String::new(), String::new(), String::new()),
+    };
+    let (tomorrow_day, tomorrow_cond, tomorrow_hi, tomorrow_lo) = match w.tomorrow.as_ref() {
+        Some(t) => (t.day.clone(), t.condition.clone(), t.high_f.to_string(), t.low_f.to_string()),
+        None => match w.extended.get(1) {
+            Some(d) => (d.day.clone(), d.condition.clone(), d.high_f.to_string(), d.low_f.to_string()),
+            None => (String::new(), String::new(), String::new(), String::new()),
+        },
+    };
+    let next_precip = w
+        .hourly
+        .iter()
+        .find(|h| h.precip_prob >= 30)
+        .map(|h| format!("{}% CHANCE AT {}", h.precip_prob, h.label.to_uppercase()))
+        .unwrap_or_default();
+
+    let mut map = serde_json::Map::with_capacity(64);
+    map.insert("temp".into(), json!(w.temp));
+    map.insert("condition".into(), json!(w.condition));
+    map.insert("humidity".into(), json!(format!("{}%", w.humidity_pct)));
+    map.insert("windSpeed".into(), json!(format!("{} mph", w.wind_mph)));
+    map.insert("windDir".into(), json!(w.wind_dir));
+    map.insert(
+        "windGust".into(),
+        json!(if w.wind_gust_mph > 0 { format!("{} mph", w.wind_gust_mph) } else { String::new() }),
+    );
+    map.insert("cloudCover".into(), json!(w.cloud_cover_low.max(w.cloud_cover_high).to_string()));
+    map.insert("pressure".into(), json!(format!("{:.2}", w.pressure_inhg)));
+    map.insert("dewPoint".into(), json!(w.dewpoint_f.to_string()));
+    map.insert("feelsLike".into(), json!(w.feels_like_f.to_string()));
+    map.insert(
+        "aqi".into(),
+        json!(if w.air_quality.us_aqi > 0 { w.air_quality.us_aqi.to_string() } else { String::new() }),
+    );
+    map.insert("aqiCategory".into(), json!(w.air_quality.category));
+    map.insert("pollenGrass".into(), json!(w.air_quality.grass_pollen.to_string()));
+    map.insert("pollenTree".into(), json!(w.air_quality.birch_pollen.to_string()));
+    map.insert("pollenWeed".into(), json!(w.air_quality.ragweed_pollen.to_string()));
+    map.insert("uvIndex".into(), json!(format!("{:.1}", w.uv_index)));
+    map.insert(
+        "precipProb".into(),
+        json!(w.hourly.first().map(|h| h.precip_prob.to_string()).unwrap_or_default()),
+    );
+    map.insert("sunrise".into(), json!(format_minutes_12h(w.sunrise_min)));
+    map.insert("sunset".into(), json!(format_minutes_12h(w.sunset_min)));
+    map.insert("city".into(), json!(w.city));
+    map.insert("state".into(), json!(w.state));
+    map.insert("sources".into(), json!("open-meteo,nws,rust-core"));
+    let ics = freemeo_core::optics::get_ics_flag(w.wind_mph as f64, &w.condition);
+    let sem = freemeo_core::optics::get_semaphore_aspect(&w.condition, clock.celestial.is_sun_up);
+    map.insert("sunAltitude".into(), json!(clock.celestial.sun_altitude_deg));
+    map.insert("sunAzimuth".into(), json!(clock.celestial.sun_azimuth_deg));
+    map.insert("solarPhase".into(), json!(clock.celestial.twilight_phase));
+    map.insert("isSunUp".into(), json!(clock.celestial.is_sun_up));
+    map.insert("moonAltitude".into(), json!(clock.celestial.moon_altitude_deg));
+    map.insert("moonAzimuth".into(), json!(clock.celestial.moon_azimuth_deg));
+    map.insert("moonIllumination".into(), json!(format!("{:.0}", clock.celestial.moon_illumination_pct)));
+    map.insert("moonPhaseName".into(), json!(clock.celestial.moon_phase_name));
+    map.insert("isMoonUp".into(), json!(clock.celestial.is_moon_up));
+    map.insert("kpIndex".into(), json!(sw.kp_index));
+    map.insert("geomagneticScale".into(), json!(sw.storm_level));
+    map.insert("auroraActive".into(), json!(sw.aurora_likely));
+    map.insert("solarWindSpeed".into(), json!(sw.solar_wind_kms));
+    map.insert("solarFlareClass".into(), json!(sw.flare_class));
+    map.insert("hasSolarHalo22Deg".into(), json!(clock.optics.halo_possible));
+    map.insert("hasSunDogsParhelia".into(), json!(clock.optics.sundog_possible));
+    map.insert("hasRainbow42Deg".into(), json!(clock.optics.rainbow_possible));
+    map.insert("turbidityIndex".into(), json!(clock.optics.scattering_index));
+    map.insert("skyReddeningFactor".into(), json!(clock.optics.haze_factor));
+    map.insert("cloudCoverLow".into(), json!(w.cloud_cover_low));
+    map.insert("cloudCoverHigh".into(), json!(w.cloud_cover_high));
+    map.insert("stormglassMorphology".into(), json!(clock.stormglass.crystal_state));
+    map.insert("stormglassForecast".into(), json!(clock.stormglass.forecast));
+    map.insert("stormglassColorHex".into(), json!(clock.stormglass.hex_color));
+    map.insert("icsCode".into(), json!(ics.code));
+    map.insert("icsName".into(), json!(ics.name));
+    map.insert("icsDescription".into(), json!(ics.meaning));
+    map.insert("semaphoreSymbol".into(), json!(sem.aspect));
+    map.insert("semaphoreMeaning".into(), json!(sem.description));
+    map.insert("hourlyTemps".into(), json!(hourly_temps));
+    map.insert("hourlyPrecip".into(), json!(hourly_precip));
+    map.insert("hourlyLabels".into(), json!(hourly_labels));
+    map.insert("todayDay".into(), json!(today_day));
+    map.insert("todayCond".into(), json!(today_cond));
+    map.insert("todayHi".into(), json!(today_hi));
+    map.insert("todayLo".into(), json!(today_lo));
+    map.insert("tomorrowDay".into(), json!(tomorrow_day));
+    map.insert("tomorrowCond".into(), json!(tomorrow_cond));
+    map.insert("tomorrowHi".into(), json!(tomorrow_hi));
+    map.insert("tomorrowLo".into(), json!(tomorrow_lo));
+    map.insert("nextPrecipLabel".into(), json!(next_precip));
+    Value::Object(map)
+}
+
+async fn handle_merged_weather(State(s): State<Arc<AppState>>) -> Json<Value> {
+    Json(build_merged_weather_json(&s))
+}
+
+fn urlencode_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() * 2);
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn build_weather_initial_url(s: &AppState) -> String {
+    let music_enabled = s.settings.get_or("music_enabled", "1");
+    let music_flag = if music_enabled == "0" || music_enabled.eq_ignore_ascii_case("false") {
+        "0"
+    } else {
+        "1"
+    };
+    let music_vol = (s.settings.get_u32("music_volume", 50).min(100) as f64) / 100.0;
+    let speed_raw = s.settings.get_or("display_speed", "1.25");
+    let speed = match speed_raw.as_str() {
+        "0.75" | "1.0" | "1.00" | "1.25" | "1.5" | "1.50" => speed_raw.as_str(),
+        _ => "1.25",
+    };
+    let np_raw = s.settings.get_or("now_playing_modal", "true").to_ascii_lowercase();
+    let now_playing = match np_raw.as_str() {
+        "0" | "no" | "off" | "false" => "false",
+        _ => "true",
+    };
+    let bg_fmt = if s.settings.get_or("background_format", "png").eq_ignore_ascii_case("svg") {
+        "svg"
+    } else {
+        "png"
+    };
+    let loc_mode = if s.settings.get_or("location_mode", "auto") == "manual" {
+        "manual"
+    } else {
+        "auto"
+    };
+    let ipgeo = if s.settings.get_or("ipgeo_enabled", "1") == "0" { "0" } else { "1" };
+    let lat = s.settings.get_f64("lat", 39.7033);
+    let lon = s.settings.get_f64("lon", -80.0682);
+    let lat_lon_json = format!(r#"{{"lat":{lat},"lon":{lon}}}"#);
+    format!(
+        "/onthe8s/index.html?settings-kiosk-checkbox=true&settings-wide-checkbox=true&settings-mediaPlaying-boolean=false&settings-speed-select={speed}&settings-backgroundFormat-select={bg_fmt}&settings-nowPlayingModal-checkbox={now_playing}&settings-units-select=us&settings-refreshTime-select=300000&kiosk_music={music_flag}&kiosk_vol={music_vol}&kiosk_shuffle=1&kiosk_loc_mode={loc_mode}&kiosk_ipgeo={ipgeo}&settings-customFeedEnable-checkbox=true&settings-customFeed-string={feed}&hourly-checkbox=true&hourly-graph-checkbox=true&travel-checkbox=true&spc-outlook-checkbox=true&regional-forecast-checkbox=true&almanac-checkbox=true&webcam-checkbox=true&latLon={ll}",
+        feed = urlencode_component("https://news.kagi.com/tech.xml"),
+        ll = urlencode_component(&lat_lon_json),
+    )
+}
+
+async fn handle_weather_url(State(s): State<Arc<AppState>>) -> Json<Value> {
+    Json(json!({ "url": build_weather_initial_url(&s) }))
+}
+
+fn is_allowed_proxy_host(host: &str) -> bool {
+    matches!(
+        host,
+        "api.weather.gov"
+            | "forecast.weather.gov"
+            | "radar.weather.gov"
+            | "www.spc.noaa.gov"
+            | "api.rainviewer.com"
+            | "tilecache.rainviewer.com"
+            | "mesonet.agron.iastate.edu"
+            | "iem.weather.im"
+            | "basemaps.cartocdn.com"
+            | "a.basemaps.cartocdn.com"
+            | "b.basemaps.cartocdn.com"
+            | "c.basemaps.cartocdn.com"
+            | "d.basemaps.cartocdn.com"
+            | "falcontechnix.com"
+            | "api.windy.com"
+            | "images-webcams.windy.com"
+            | "aviationweather.gov"
+            | "archive.org"
+            | "ipinfo.io"
+            | "ipapi.co"
+            | "map.blitzortung.org"
+            | "news.kagi.com"
+            | "geocode.arcgis.com"
+            | "api.open-meteo.com"
+            | "air-quality-api.open-meteo.com"
+            | "airquality.googleapis.com"
+            | "weather.googleapis.com"
+    )
+}
+
+#[derive(Deserialize)]
+struct ProxyQuery {
+    url: String,
+}
+
+async fn handle_proxy(
+    State(s): State<Arc<AppState>>,
+    Query(q): Query<ProxyQuery>,
+) -> Response {
+    let Ok(parsed) = reqwest::Url::parse(&q.url) else {
+        return (StatusCode::BAD_REQUEST, "invalid proxy url").into_response();
+    };
+    if parsed.scheme() != "https" {
+        return (StatusCode::BAD_REQUEST, "only https allowed").into_response();
+    }
+    let Some(host) = parsed.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return (StatusCode::BAD_REQUEST, "missing host").into_response();
+    };
+    if host == "pollen.googleapis.com" {
+        return (
+            StatusCode::FORBIDDEN,
+            [(header::CONTENT_TYPE, "application/json")],
+            r#"{"error":"pollen api disabled"}"#,
+        )
+            .into_response();
+    }
+    if host == "airquality.googleapis.com"
+        && !s.settings.is_truthy("google_api_enabled")
+        && !s.settings.is_truthy("google_aqi_enabled")
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            [(header::CONTENT_TYPE, "application/json")],
+            r#"{"error":"endpoint disabled by user pref"}"#,
+        )
+            .into_response();
+    }
+    if host == "weather.googleapis.com"
+        && !s.settings.is_truthy("google_api_enabled")
+        && !s.settings.is_truthy("google_weather_enabled")
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            [(header::CONTENT_TYPE, "application/json")],
+            r#"{"error":"endpoint disabled by user pref"}"#,
+        )
+            .into_response();
+    }
+    if !is_allowed_proxy_host(&host) {
+        return (
+            StatusCode::FORBIDDEN,
+            [(header::CONTENT_TYPE, "application/json")],
+            r#"{"error":"host not allowlisted"}"#,
+        )
+            .into_response();
+    }
+
+    let mut req = proxy_client().get(parsed.as_str());
+    if host == "api.windy.com" {
+        let key = s.settings.get_or("windy_webcams_key", "");
+        if !key.is_empty() {
+            req = req.header("x-windy-api-key", key);
+        }
+    }
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                [(header::CONTENT_TYPE, "application/json")],
+                json!({ "error": e.to_string() }).to_string(),
+            )
+                .into_response();
+        }
+    };
+    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let content_type = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let bytes = match resp.bytes().await {
+        Ok(b) if b.len() <= MAX_PROXY_BYTES => b,
+        Ok(_) => {
+            return (StatusCode::BAD_GATEWAY, "upstream response too large").into_response();
+        }
+        Err(e) => {
+            return (StatusCode::BAD_GATEWAY, e.to_string()).into_response();
+        }
+    };
+    (
+        status,
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".to_string()),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+async fn handle_android_bridge(State(s): State<Arc<AppState>>) -> Response {
+    let settings_map = s.settings.get_all_masked();
+    let settings_json = serde_json::to_string(&settings_map).unwrap_or_else(|_| "{}".into());
+    let merged = build_merged_weather_json(&s);
+    let merged_json = serde_json::to_string(&merged).unwrap_or_else(|_| "{}".into());
+    let version_json = serde_json::to_string(freemeo_core::COMPAT_API_VERSION)
+        .unwrap_or_else(|_| "\"9.5.3\"".into());
+    let night_mode = s.photos.is_night_mode();
+    let lat = s.settings.get_f64("lat", 39.7033);
+    let lon = s.settings.get_f64("lon", -80.0682);
+    let windy_webcams = serde_json::to_string(&s.settings.get_or("windy_webcams_key", ""))
+        .unwrap_or_else(|_| "\"\"".into());
+    let windy_point = serde_json::to_string(&s.settings.get_or("windy_point_key", ""))
+        .unwrap_or_else(|_| "\"\"".into());
+    let windy_map = serde_json::to_string(&s.settings.get_or("windy_map_key", ""))
+        .unwrap_or_else(|_| "\"\"".into());
+    let google_key = serde_json::to_string(&s.settings.get_or("google_api_key", ""))
+        .unwrap_or_else(|_| "\"\"".into());
+
+    let js = format!(
+        r#"(function(){{
+'use strict';
+var APP_VER={version_json};
+var NIGHT={night_mode};
+var SETTINGS={settings_json};
+var MERGED={merged_json};
+var LAT={lat};
+var LON={lon};
+var KEYS={{
+  windyWebcams:{windy_webcams},
+  windyPoint:{windy_point},
+  windyMap:{windy_map},
+  google:{google_key}
+}};
+var PROXY_HOSTS={{
+  'api.weather.gov':1,'forecast.weather.gov':1,'radar.weather.gov':1,'www.spc.noaa.gov':1,
+  'api.rainviewer.com':1,'tilecache.rainviewer.com':1,'mesonet.agron.iastate.edu':1,'iem.weather.im':1,
+  'basemaps.cartocdn.com':1,'a.basemaps.cartocdn.com':1,'b.basemaps.cartocdn.com':1,
+  'c.basemaps.cartocdn.com':1,'d.basemaps.cartocdn.com':1,'falcontechnix.com':1,
+  'api.windy.com':1,'images-webcams.windy.com':1,'aviationweather.gov':1,'archive.org':1,
+  'ipinfo.io':1,'ipapi.co':1,'map.blitzortung.org':1,'news.kagi.com':1,'geocode.arcgis.com':1,
+  'api.open-meteo.com':1,'air-quality-api.open-meteo.com':1,'airquality.googleapis.com':1,
+  'weather.googleapis.com':1
+}};
+function rewriteUrl(u){{
+  if(!u)return u;
+  var s=(typeof u==='string')?u:(typeof u.href==='string'?u.href:String(u));
+  if(s.indexOf('https://appassets.androidplatform.net/assets/')===0){{
+    return '/assets/'+s.substring(45);
+  }}
+  if(s.indexOf('https://')===0){{
+    var rest=s.substring(8);
+    var slash=rest.indexOf('/');
+    var host=(slash>=0?rest.substring(0,slash):rest).split(':')[0].toLowerCase();
+    if(PROXY_HOSTS[host])return '/api/proxy?url='+encodeURIComponent(s);
+  }}
+  return s;
+}}
+var origOpen=XMLHttpRequest.prototype.open;
+XMLHttpRequest.prototype.open=function(method,url,async,user,pass){{
+  return origOpen.call(this,method,rewriteUrl(url),async!==false,user,pass);
+}};
+if(window.fetch){{
+  var origFetch=window.fetch.bind(window);
+  window.fetch=function(input,init){{
+    if(typeof input==='string')return origFetch(rewriteUrl(input),init);
+    if(input&&typeof input.href==='string')return origFetch(rewriteUrl(input.href),init);
+    if(input&&typeof input.url==='string'){{
+      var ru=rewriteUrl(input.url);
+      if(ru!==input.url)return origFetch(ru,init);
+    }}
+    return origFetch(input,init);
+  }};
+}}
+function postJson(url,body){{
+  try{{origFetch(url,{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(body)}});}}
+  catch(e){{
+    try{{var x=new XMLHttpRequest();origOpen.call(x,'POST',url,true);x.setRequestHeader('Content-Type','application/json');x.send(JSON.stringify(body));}}catch(_e){{}}
+  }}
+}}
+function refreshMerged(){{
+  try{{
+    var x=new XMLHttpRequest();
+    origOpen.call(x,'GET','/api/merged-weather',true);
+    x.onreadystatechange=function(){{
+      if(x.readyState===4&&x.status===200){{
+        try{{MERGED=JSON.parse(x.responseText);window.__nativeWeather=MERGED;window.__nativeWeatherAt=Date.now();}}catch(_e){{}}
+      }}
+    }};
+    x.send();
+  }}catch(e){{}}
+}}
+setInterval(refreshMerged,30000);
+window.Android={{
+  getAppVersion:function(){{return APP_VER;}},
+  isMusicApiEnabled:function(){{return true;}},
+  isNightModeActive:function(){{return NIGHT;}},
+  getMergedWeather:function(){{return JSON.stringify(MERGED);}},
+  onWeatherCycleComplete:function(){{try{{parent.postMessage({{type:'weatherCycleComplete'}},'*');}}catch(e){{}}}},
+  speak:function(text){{if(text)postJson('/api/speak',{{text:String(text)}});}},
+  setTtsEnabled:function(enabled){{SETTINGS.voice_muted=enabled?'false':'true';postJson('/api/settings/set',{{voice_muted:SETTINGS.voice_muted}});}},
+  requestLocation:function(){{}},
+  saveLocation:function(lat,lon){{LAT=Number(lat);LON=Number(lon);SETTINGS.lat=String(LAT);SETTINGS.lon=String(LON);postJson('/api/location/set',{{lat:LAT,lon:LON}});}},
+  clearSavedLocation:function(){{}},
+  setLocationMode:function(mode,ipGeo){{SETTINGS.location_mode=String(mode||'auto');SETTINGS.ipgeo_enabled=ipGeo?'1':'0';postJson('/api/settings/set',{{location_mode:SETTINGS.location_mode,ipgeo_enabled:SETTINGS.ipgeo_enabled}});}},
+  redetectLocation:function(){{}},
+  requestReload:function(){{window.location.reload();}},
+  getWindyWebcamsKey:function(){{return KEYS.windyWebcams||'';}},
+  getWindyPointKey:function(){{return KEYS.windyPoint||'';}},
+  getWindyMapKey:function(){{return KEYS.windyMap||'';}},
+  getGoogleApiKey:function(){{return KEYS.google||'';}},
+  getMapAssetMode:function(){{return SETTINGS.map_asset_mode||'bundled';}},
+  cacheRemoteAsset:function(url){{return rewriteUrl(url);}},
+  cacheRemoteAssetFresh:function(url){{return rewriteUrl(url);}},
+  saveSettings:function(qs){{if(qs)postJson('/api/settings/set',{{last_query:String(qs)}});}},
+  setSystemVolume:function(pct){{SETTINGS.system_volume=String(pct);postJson('/api/volume',{{volume:Number(pct)}});}},
+  getSystemVolume:function(){{return parseInt(SETTINGS.system_volume||'85',10)||85;}},
+  setScreenBrightness:function(v){{SETTINGS.brightness=String(v);postJson('/api/brightness',{{brightness:Number(v)}});}},
+  getScreenBrightness:function(){{return parseInt(SETTINGS.brightness||'180',10)||180;}},
+  saveCustomSetting:function(k,v){{var key=String(k);var val=String(v);SETTINGS[key]=val;var body={{}};body[key]=val;postJson('/api/settings/set',body);}},
+  getCustomSetting:function(k,def){{var key=String(k);if(Object.prototype.hasOwnProperty.call(SETTINGS,key)&&SETTINGS[key]!==null&&SETTINGS[key]!==undefined&&SETTINGS[key]!=='')return String(SETTINGS[key]);return def===undefined?'':String(def);}},
+  exitApp:function(){{}},
+  showNativeSettings:function(){{try{{parent.postMessage({{type:'openControl'}},'*');}}catch(e){{}}}},
+  showScreen:function(){{}},
+  showClockSettings:function(){{try{{parent.postMessage({{type:'openControl'}},'*');}}catch(e){{}}}},
+  setAlarm:function(){{}},
+  getMusicApiCatalog:function(){{return '[]';}},
+  getMusicApiStreamUrl:function(){{return '';}},
+  registerMusicApi:function(){{}}
+}};
+}})();"#
+    );
+    ([(header::CONTENT_TYPE, "application/javascript; charset=utf-8")], js).into_response()
 }
 
 fn mime_for(path: &str) -> &'static str {
