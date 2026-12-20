@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 use crate::config::SettingsStore;
 use crate::Result;
 
+const MAX_PHRASES: usize = 4096;
+const MAX_UTTERANCE_WORDS: usize = 64;
+const MAX_CLIPS_PER_UTTERANCE: usize = 32;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpeakTrigger {
@@ -67,7 +71,10 @@ impl VoiceEngine {
 
     pub fn load_manifest(&self, path: impl AsRef<Path>) -> Result<usize> {
         let raw = fs::read_to_string(path)?;
-        let map: HashMap<String, String> = serde_json::from_str(&raw)?;
+        let mut map: HashMap<String, String> = serde_json::from_str(&raw)?;
+        if map.len() > MAX_PHRASES {
+            map = map.into_iter().take(MAX_PHRASES).collect();
+        }
         let mut rev = HashMap::with_capacity(map.len());
         for (k, v) in &map {
             let norm = normalize_phrase(v);
@@ -197,11 +204,11 @@ impl VoiceEngine {
             return vec![exact.clone()];
         }
 
-        // Greedy longest-phrase match (up to 8 words per span)
-        let words: Vec<&str> = norm.split_whitespace().collect();
-        let mut clips = Vec::new();
+        // Greedy longest-phrase match (bounded: up to 8 words/span, 64 words, 32 clips)
+        let words: Vec<&str> = norm.split_whitespace().take(MAX_UTTERANCE_WORDS).collect();
+        let mut clips = Vec::with_capacity(words.len().min(MAX_CLIPS_PER_UTTERANCE));
         let mut i = 0;
-        while i < words.len() {
+        while i < words.len() && clips.len() < MAX_CLIPS_PER_UTTERANCE {
             let max_len = (words.len() - i).min(8);
             let mut matched = None;
             for len in (1..=max_len).rev() {

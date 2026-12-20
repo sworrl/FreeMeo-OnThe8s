@@ -158,3 +158,10 @@ _downloads/
 src/freemeo-rust/target/
 target/
 **/*.rs.bk
+
+# ---------------------
+# Native Android Rust shell outputs
+# ---------------------
+src/freemeo-android/app/src/main/jniLibs/**/*.so
+src/freemeo-android/build/
+src/freemeo-android/app/build/

@@ -31,6 +31,10 @@ unsafe fn cstr_to_string(ptr: *const c_char, fallback: &str) -> String {
 
 /// Start the embedded FreeMeo API + Display servers in a background Tokio runtime.
 /// Returns 0 on success, 1 if already running, negative on error.
+///
+/// # Safety
+/// Every non-null string pointer must point to a valid NUL-terminated UTF-8 C string
+/// for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn freemeo_start(
     assets_dir: *const c_char,
@@ -68,6 +72,7 @@ pub unsafe extern "C" fn freemeo_start(
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        .max_blocking_threads(4)
         .enable_all()
         .build()
     {
@@ -105,7 +110,9 @@ pub extern "C" fn freemeo_stop() -> c_int {
 #[no_mangle]
 pub extern "C" fn freemeo_version() -> *const c_char {
     VERSION_CSTR
-        .get_or_init(|| CString::new(freemeo_core::VERSION).unwrap())
+        .get_or_init(|| {
+            CString::new(freemeo_core::VERSION).unwrap_or_else(|_| CString::default())
+        })
         .as_ptr()
 }
 
@@ -181,6 +188,9 @@ mod android_jni {
         env: JniEnv,
         _class: *mut c_void,
     ) -> *mut c_void {
+        if env.is_null() || (*env).is_null() {
+            return std::ptr::null_mut();
+        }
         let new_utf = (**env).new_string_utf;
         new_utf(env, freemeo_version())
     }

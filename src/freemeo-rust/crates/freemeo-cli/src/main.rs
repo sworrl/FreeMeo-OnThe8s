@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -68,8 +70,7 @@ enum SettingsCmd {
     Set { key: String, value: String },
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -77,8 +78,21 @@ async fn main() {
         )
         .init();
 
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(4)
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("error: failed to start runtime: {e}");
+            std::process::exit(1);
+        }
+    };
+
     let cli = Cli::parse();
-    if let Err(e) = dispatch(cli).await {
+    if let Err(e) = runtime.block_on(dispatch(cli)) {
         eprintln!("error: {e}");
         std::process::exit(1);
     }
@@ -132,11 +146,7 @@ async fn dispatch(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 .timeout(Duration::from_secs(5))
                 .send()
                 .await
-                .ok()
-                .and_then(|r| {
-                    let _ = r.status();
-                    Some(r)
-                });
+                .ok();
             let pre_val = if let Some(r) = pre_uptime {
                 r.json::<Value>()
                     .await

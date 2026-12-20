@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 pub mod api;
 pub mod display;
 pub mod state;

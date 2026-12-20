@@ -5,6 +5,13 @@ const DEG2RAD: f64 = 0.017453292519943295;
 const RAD2DEG: f64 = 57.29577951308232;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MoonPhaseDate {
+    pub name: String,
+    pub date_label: String,
+    pub icon_key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CelestialData {
     pub sun_altitude_deg: f64,
     pub sun_azimuth_deg: f64,
@@ -48,8 +55,8 @@ pub fn calculate(lat: f64, lon: f64, date: DateTime<Utc>) -> CelestialData {
         + 2.89e-4 * (3.0 * m_rad).sin();
     let omega = (125.04 - 1934.136 * t) * DEG2RAD;
     let lambda = (l0 + c - 0.00569 - 0.00478 * omega.sin()) * DEG2RAD;
-    let eps = (((23.0 + (26.0 + (21.448 - t * (46.815 + t * (5.9e-4 - 0.001813 * t))) / 60.0) / 60.0)
-        + 0.00256 * omega.cos()))
+    let eps = ((23.0 + (26.0 + (21.448 - t * (46.815 + t * (5.9e-4 - 0.001813 * t))) / 60.0) / 60.0)
+        + 0.00256 * omega.cos())
         * DEG2RAD;
 
     let sun_dec = (eps.sin() * lambda.sin()).asin();
@@ -191,6 +198,34 @@ pub fn solar_times_local_minutes(
     (sr.clamp(0, 1439), ss.clamp(0, 1439))
 }
 
+/// Returns the next occurrence date for each major lunar phase (`Full`, `Last`, `New`, `First`).
+pub fn upcoming_moon_phases(utc: DateTime<Utc>) -> Vec<MoonPhaseDate> {
+    let targets: [(&str, f64, &str); 4] = [
+        ("Full", 0.50, "Full-Moon.gif"),
+        ("Last", 0.75, "Last-Quarter.gif"),
+        ("New", 0.00, "New-Moon.gif"),
+        ("First", 0.25, "First-Quarter.gif"),
+    ];
+    let current_phase = calculate(0.0, 0.0, utc).moon_phase;
+    let synodic_days = 29.530588853;
+    targets
+        .iter()
+        .map(|(name, target_phase, icon_key)| {
+            let mut delta = target_phase - current_phase;
+            if delta < 0.0 {
+                delta += 1.0;
+            }
+            let days_ahead = (delta * synodic_days).round() as i64;
+            let dt = utc + chrono::Duration::days(days_ahead);
+            MoonPhaseDate {
+                name: (*name).to_string(),
+                date_label: dt.format("%b %-d").to_string(),
+                icon_key: (*icon_key).to_string(),
+            }
+        })
+        .collect()
+}
+
 fn norm_deg(d: f64) -> f64 {
     ((d % 360.0) + 360.0) % 360.0
 }
@@ -231,5 +266,20 @@ mod tests {
         let (sr, ss) = solar_times_local_minutes(39.7033, -80.0682, date, -300);
         assert!((420..=500).contains(&sr), "sunrise min {sr}");
         assert!((990..=1050).contains(&ss), "sunset min {ss}");
+    }
+
+    #[test]
+    fn upcoming_moon_phases_returns_four_major_phases() {
+        let dt = Utc.with_ymd_and_hms(2026, 12, 20, 17, 0, 0).unwrap();
+        let phases = upcoming_moon_phases(dt);
+        assert_eq!(phases.len(), 4);
+        assert_eq!(phases[0].name, "Full");
+        assert_eq!(phases[0].icon_key, "Full-Moon.gif");
+        assert_eq!(phases[1].name, "Last");
+        assert_eq!(phases[2].name, "New");
+        assert_eq!(phases[3].name, "First");
+        for p in &phases {
+            assert!(!p.date_label.is_empty());
+        }
     }
 }

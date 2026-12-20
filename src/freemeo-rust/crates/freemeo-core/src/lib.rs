@@ -1,6 +1,9 @@
+#![forbid(unsafe_code)]
+
 pub mod celestial;
 pub mod clock;
 pub mod config;
+pub mod host;
 pub mod music;
 pub mod optics;
 pub mod pairing;

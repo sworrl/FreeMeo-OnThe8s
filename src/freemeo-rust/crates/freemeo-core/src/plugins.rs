@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
 
 use chrono::{FixedOffset, Utc};
@@ -17,7 +17,70 @@ use crate::{CoreError, Result};
 const HISTORY_KEEP_MS: i64 = 5_184_000_000; // 60 days
 const HISTORY_MIN_GAP_MS: i64 = 3_300_000; // 55 min
 const RECENT_PICKS: usize = 25;
+const MAX_PLUGINS: usize = 32;
+const MAX_CATALOG_ITEMS: usize = 256;
+const MAX_HISTORY_POINTS: usize = 1500;
+const MAX_SCRAPED_VIDEOS: usize = 31;
 const UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+
+fn iso_dur_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$").ok())
+        .as_ref()
+}
+
+fn count_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^([0-9]+(?:\.[0-9]+)?)\s*([KMB])?$").ok())
+        .as_ref()
+}
+
+fn about_subs_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#""subscriberCountText":"([^"]+?)\s*subscribers?""#).ok())
+        .as_ref()
+}
+
+fn about_views_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#""viewCountText":"([0-9,]+)\s*views?""#).ok())
+        .as_ref()
+}
+
+fn about_vids_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#""videoCountText":"([0-9,]+)\s*videos?""#).ok())
+        .as_ref()
+}
+
+fn about_title_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"<meta property="og:title" content="([^"]+)""#).ok())
+        .as_ref()
+}
+
+fn about_avatar_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"<meta property="og:image" content="([^"]+)""#).ok())
+        .as_ref()
+}
+
+fn video_id_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#""videoId":"([A-Za-z0-9_-]{11})""#).ok())
+        .as_ref()
+}
+
+fn video_title_re() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r#""videoId":"([A-Za-z0-9_-]{11})".{0,1200}?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)""#,
+        )
+        .ok()
+    })
+    .as_ref()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginDisplay {
@@ -95,7 +158,7 @@ impl PluginManager {
         let mut map = HashMap::new();
 
         if plugins_root.is_dir() {
-            for entry in fs::read_dir(&plugins_root)? {
+            for entry in fs::read_dir(&plugins_root)?.take(MAX_PLUGINS) {
                 let entry = entry?;
                 let path = entry.path();
                 if !path.is_dir() {
@@ -445,7 +508,7 @@ pub fn classify_video(title: &str) -> &'static str {
         || lower.contains("most alive hour")
         || lower.contains("#shorts")
         || lower
-            .split(|c: char| c == ' ' || c == '\u{00b7}' || c == ':')
+            .split([' ', '\u{00b7}', ':'])
             .any(|tok| tok == "short")
     {
         return "short";
@@ -454,7 +517,9 @@ pub fn classify_video(title: &str) -> &'static str {
 }
 
 pub fn parse_iso_duration(iso: &str) -> u32 {
-    let re = Regex::new(r"^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$").unwrap();
+    let Some(re) = iso_dur_re() else {
+        return 0;
+    };
     let Some(caps) = re.captures(iso.trim()) else {
         return 0;
     };
@@ -467,7 +532,9 @@ pub fn parse_iso_duration(iso: &str) -> u32 {
 
 pub fn parse_count(text: &str) -> u64 {
     let cleaned = text.trim().replace(',', "").to_uppercase();
-    let re = Regex::new(r"^([0-9]+(?:\.[0-9]+)?)\s*([KMB])?$").unwrap();
+    let Some(re) = count_re() else {
+        return 0;
+    };
     let Some(caps) = re.captures(&cleaned) else {
         return 0;
     };
@@ -482,8 +549,10 @@ pub fn parse_count(text: &str) -> u64 {
 }
 
 fn pacific_day_now() -> String {
-    let pt = FixedOffset::west_opt(8 * 3600).unwrap();
-    Utc::now().with_timezone(&pt).format("%Y-%m-%d").to_string()
+    if let Some(pt) = FixedOffset::west_opt(8 * 3600) {
+        return Utc::now().with_timezone(&pt).format("%Y-%m-%d").to_string();
+    }
+    Utc::now().format("%Y-%m-%d").to_string()
 }
 
 fn load_catalog(path: &Path) -> Vec<Value> {
@@ -503,7 +572,7 @@ fn merge_catalog(existing: &mut Vec<Value>, incoming: Vec<Value>) {
         if let Some(id) = item.get("video_id").and_then(|v| v.as_str()) {
             if let Some(&idx) = seen.get(id) {
                 existing[idx] = item;
-            } else {
+            } else if existing.len() < MAX_CATALOG_ITEMS {
                 seen.insert(id.to_string(), existing.len());
                 existing.push(item);
             }
@@ -571,6 +640,10 @@ fn record_history(state: &mut Value, subs: u64, views: u64, videos: u64, now_ms:
             .map(|ts| now_ms - ts <= HISTORY_KEEP_MS)
             .unwrap_or(false)
     });
+    if history.len() > MAX_HISTORY_POINTS {
+        let drop_n = history.len() - MAX_HISTORY_POINTS;
+        history.drain(0..drop_n);
+    }
     if let Some(obj) = state.as_object_mut() {
         obj.insert("history".into(), json!(history));
     }
@@ -668,12 +741,11 @@ async fn refresh_youtube(
             Ok(resp) if resp.status().is_success() => {
                 if let Ok(json) = resp.json::<Value>().await {
                     quota_today += 1;
-                    let _ = atomic_write(
-                        &quota_path,
+                    if let Ok(qbytes) =
                         serde_json::to_vec(&json!({ "day": pacific_day_now(), "units": quota_today }))
-                            .unwrap()
-                            .as_slice(),
-                    );
+                    {
+                        let _ = atomic_write(&quota_path, &qbytes);
+                    }
                     if let Some(item) = json.pointer("/items/0") {
                         source = "api";
                         let subs = item.pointer("/statistics/subscriberCount").and_then(|v| v.as_str()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
@@ -775,52 +847,56 @@ async fn refresh_youtube(
 }
 
 fn parse_about_html(html: &str, fallback_title: &str, ch: &mut Value) {
-    let subs_re = Regex::new(r#""subscriberCountText":"([^"]+?)\s*subscribers?""#).unwrap();
-    let views_re = Regex::new(r#""viewCountText":"([0-9,]+)\s*views?""#).unwrap();
-    let vids_re = Regex::new(r#""videoCountText":"([0-9,]+)\s*videos?""#).unwrap();
-    let title_re = Regex::new(r#"<meta property="og:title" content="([^"]+)""#).unwrap();
-    let avatar_re = Regex::new(r#"<meta property="og:image" content="([^"]+)""#).unwrap();
-
     if let Some(obj) = ch.as_object_mut() {
-        let title = title_re
-            .captures(html)
+        let title = about_title_re()
+            .and_then(|re| re.captures(html))
             .and_then(|c| c.get(1))
             .map(|m| m.as_str().to_string())
             .unwrap_or_else(|| fallback_title.trim_start_matches('@').to_string());
         obj.insert("title".into(), json!(title));
         obj.insert("handle".into(), json!(fallback_title));
-        if let Some(av) = avatar_re.captures(html).and_then(|c| c.get(1)) {
+        if let Some(av) = about_avatar_re()
+            .and_then(|re| re.captures(html))
+            .and_then(|c| c.get(1))
+        {
             obj.insert("avatar_url".into(), json!(av.as_str()));
         }
-        if let Some(s) = subs_re.captures(html).and_then(|c| c.get(1)) {
+        if let Some(s) = about_subs_re()
+            .and_then(|re| re.captures(html))
+            .and_then(|c| c.get(1))
+        {
             obj.insert("subscribers".into(), json!(parse_count(s.as_str())));
             obj.insert("subscribers_approx".into(), json!(true));
         }
-        if let Some(v) = views_re.captures(html).and_then(|c| c.get(1)) {
+        if let Some(v) = about_views_re()
+            .and_then(|re| re.captures(html))
+            .and_then(|c| c.get(1))
+        {
             obj.insert("views".into(), json!(parse_count(v.as_str())));
         }
-        if let Some(vc) = vids_re.captures(html).and_then(|c| c.get(1)) {
+        if let Some(vc) = about_vids_re()
+            .and_then(|re| re.captures(html))
+            .and_then(|c| c.get(1))
+        {
             obj.insert("videos".into(), json!(parse_count(vc.as_str())));
         }
     }
 }
 
 fn parse_videos_html(html: &str) -> Vec<Value> {
-    let id_re = Regex::new(r#""videoId":"([A-Za-z0-9_-]{11})""#).unwrap();
-    let title_re = Regex::new(
-        r#""videoId":"([A-Za-z0-9_-]{11})".{0,1200}?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)""#,
-    )
-    .unwrap();
+    let (Some(id_re), Some(title_re)) = (video_id_re(), video_title_re()) else {
+        return Vec::new();
+    };
     let mut titles: HashMap<String, String> = HashMap::new();
-    for caps in title_re.captures_iter(html) {
+    for caps in title_re.captures_iter(html).take(MAX_SCRAPED_VIDEOS * 2) {
         let t = caps[2]
             .replace("\\u00b7", "\u{00b7}")
             .replace("\\u0026", "&")
             .replace("\\\"", "\"");
         titles.entry(caps[1].to_string()).or_insert(t);
     }
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(MAX_SCRAPED_VIDEOS);
+    let mut seen = std::collections::HashSet::with_capacity(MAX_SCRAPED_VIDEOS);
     for caps in id_re.captures_iter(html) {
         let id = caps[1].to_string();
         if !seen.insert(id.clone()) {
@@ -835,7 +911,7 @@ fn parse_videos_html(html: &str) -> Vec<Value> {
             "duration_s": 0,
             "thumbnail_url": format!("https://img.youtube.com/vi/{id}/mqdefault.jpg"),
         }));
-        if out.len() >= 31 {
+        if out.len() >= MAX_SCRAPED_VIDEOS {
             break;
         }
     }

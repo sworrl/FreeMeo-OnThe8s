@@ -34,3 +34,10 @@ clap = { version = "4", features = ["derive"] }
 thiserror = "2"
 freemeo-core = { path = "crates/freemeo-core" }
 freemeo-server = { path = "crates/freemeo-server" }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

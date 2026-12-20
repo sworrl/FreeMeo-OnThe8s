@@ -8,6 +8,9 @@ use sha2::{Digest, Sha256};
 use crate::{CoreError, Result};
 
 const ALLOWED_EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp"];
+pub const MAX_PHOTOS: usize = 2000;
+pub const MAX_PHOTO_BYTES: usize = 20 * 1024 * 1024;
+const MAX_RECEIPTS: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
@@ -70,7 +73,7 @@ impl PhotoManager {
     pub fn rescan(&self) -> Result<usize> {
         let mut entries = Vec::new();
         if self.photos_dir.is_dir() {
-            for entry in fs::read_dir(&self.photos_dir)? {
+            for entry in fs::read_dir(&self.photos_dir)?.take(MAX_PHOTOS) {
                 let entry = entry?;
                 let path = entry.path();
                 if !path.is_file() {
@@ -194,6 +197,12 @@ impl PhotoManager {
     }
 
     pub fn save_upload(&self, filename: &str, bytes: &[u8]) -> Result<(String, bool)> {
+        if bytes.is_empty() {
+            return Err(CoreError::InvalidInput("empty photo upload".into()));
+        }
+        if bytes.len() > MAX_PHOTO_BYTES {
+            return Err(CoreError::InvalidInput("photo exceeds 20 MB limit".into()));
+        }
         let safe_name: String = Path::new(filename)
             .file_name()
             .and_then(|n| n.to_str())
@@ -214,6 +223,9 @@ impl PhotoManager {
         let target = self.photos_dir.join(&safe_name);
         fs::write(&target, bytes)?;
         if let Ok(mut inner) = self.inner.write() {
+            if inner.receipts.len() >= MAX_RECEIPTS {
+                inner.receipts.clear();
+            }
             inner.receipts.insert(hash);
         }
         self.rescan()?;

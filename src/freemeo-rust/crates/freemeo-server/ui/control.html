@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FreeMeo: OnThe8s Control</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0b1324;color:#eef3ff;font-family:"Segoe UI",system-ui,sans-serif;padding:18px;max-width:960px;margin:0 auto}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;border-bottom:1px solid rgba(255,213,79,.3);padding-bottom:12px}
+h1{font-size:22px;color:#ffd54f}
+.meta{font-size:13px;color:#9bb0d8}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.card{background:#14213d;border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:16px}
+.card h2{font-size:14px;text-transform:uppercase;letter-spacing:1.4px;color:#ffd54f;margin-bottom:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+button{background:#233d73;color:#fff;border:1px solid rgba(255,213,79,.35);border-radius:8px;padding:8px 12px;font-weight:700;cursor:pointer;font-size:13px}
+button:hover{background:#2f5299}
+button.warn{background:#5a2222;border-color:#ff6b6b}
+label{display:block;font-size:12px;color:#9bb0d8;margin-top:8px;margin-bottom:3px}
+input,select{width:100%;background:#0c162b;border:1px solid rgba(255,255,255,.2);border-radius:6px;padding:7px 10px;color:#fff;font-size:13px}
+pre{background:#091020;border-radius:8px;padding:10px;font-size:12px;overflow:auto;max-height:220px;color:#cde0ff}
+a{color:#4fc3f7}
+#toast{position:fixed;bottom:16px;right:16px;background:#1f3b2a;border:1px solid #3ddc84;color:#fff;padding:10px 16px;border-radius:8px;font-size:13px;display:none}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>FreeMeo: OnThe8s Control</h1>
+    <div class="meta" id="status-line">Connecting...</div>
+  </div>
+  <div><a href="/display">Open Kiosk Display</a></div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <h2>Display &amp; Broadcast</h2>
+    <div class="row">
+      <button onclick="post('/api/mode/photos')">Photo + Clock</button>
+      <button onclick="post('/api/mode/weather')">Broadcast Mode</button>
+      <button onclick="post('/api/photos/next')">Next Photo</button>
+    </div>
+    <div class="row">
+      <button onclick="triggerHost('local_on_8s')">Trigger Studio Intro</button>
+      <button onclick="triggerHost('storm_watch')">Weather Desk</button>
+      <button onclick="triggerHost('space_and_optics')">Space &amp; Optics</button>
+    </div>
+    <label for="crt">CRT Scanline Overlay</label>
+    <select id="crt" onchange="saveSetting('crt_enabled', this.value)">
+      <option value="false">Off</option>
+      <option value="true">On</option>
+    </select>
+    <label for="era">Broadcast Era Preset</label>
+    <select id="era" onchange="saveSetting('broadcast_era', this.value)">
+      <option value="allen_jackson">Allen Jackson Era (Star4000 + RetroCast Flow)</option>
+      <option value="classic_ws4k">Classic WeatherStar 4000+</option>
+    </select>
+  </div>
+
+  <div class="card">
+    <h2>Voice &amp; Audio</h2>
+    <div class="row">
+      <button onclick="post('/api/music/play')">Music Play</button>
+      <button onclick="post('/api/music/pause')">Music Pause</button>
+      <button onclick="post('/api/music/next')">Next Track</button>
+      <button class="warn" onclick="post('/api/voice/stop')">Stop Voice</button>
+    </div>
+    <label for="speak-text">Speak Announcement</label>
+    <input id="speak-text" placeholder="Now it's time for your Local on the 8's">
+    <div class="row" style="margin-top:8px">
+      <button onclick="speak()">Speak</button>
+    </div>
+    <label for="vol">Volume (0-100)</label>
+    <input id="vol" type="number" min="0" max="100" value="70" onchange="post('/api/volume',{value:Number(this.value)})">
+  </div>
+
+  <div class="card">
+    <h2>Location</h2>
+    <label for="lat">Latitude</label>
+    <input id="lat" type="number" step="0.0001" value="39.7033">
+    <label for="lon">Longitude</label>
+    <input id="lon" type="number" step="0.0001" value="-80.0682">
+    <div class="row" style="margin-top:10px">
+      <button onclick="saveLocation()">Save &amp; Refresh Weather</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Encrypted API Keys</h2>
+    <div class="meta">Stored encrypted with ChaCha20-Poly1305. Leave blank to keep existing value.</div>
+    <label>YouTube Data API Key (<code>youtube_api_key</code>)</label>
+    <input id="k-yt" type="password" placeholder="AIza...">
+    <label>Google API Key (<code>google_api_key</code>)</label>
+    <input id="k-g" type="password" placeholder="AIza...">
+    <label>Windy Point Forecast Key (<code>windy_point_key</code>)</label>
+    <input id="k-wp" type="password" placeholder="Windy point key">
+    <label>Windy Webcams Key (<code>windy_webcams_key</code>)</label>
+    <input id="k-ww" type="password" placeholder="Windy webcams key">
+    <label>Windy Map Key (<code>windy_map_key</code>)</label>
+    <input id="k-wm" type="password" placeholder="Windy map key">
+    <div class="row" style="margin-top:10px">
+      <button onclick="saveKeys()">Save Keys</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Plugins &amp; Upload</h2>
+    <div class="row">
+      <button onclick="refreshPlugin('youtube-channel')">Refresh Fog-Bank</button>
+      <button onclick="refreshPlugin('kvn-aust')">Refresh KVN AUST</button>
+    </div>
+    <label>Upload Photo</label>
+    <input id="photo-file" type="file" accept="image/*">
+    <div class="row" style="margin-top:8px">
+      <button onclick="uploadPhoto()">Upload Photo</button>
+    </div>
+    <label>Upload Archival Studio Bumper / Clip (.mp4/.webm/.mp3)</label>
+    <input id="clip-file" type="file" accept="video/*,audio/*,image/gif">
+    <div class="row" style="margin-top:8px">
+      <button onclick="uploadClip()">Upload Bumper</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Live Telemetry</h2>
+    <pre id="raw-status">Loading...</pre>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+function toast(msg){
+  var el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(window._t);
+  window._t = setTimeout(function(){ el.style.display = 'none'; }, 2400);
+}
+function post(url, body){
+  return fetch(url, {
+    method: 'POST',
+    headers: body ? {'Content-Type':'application/json'} : {},
+    body: body ? JSON.stringify(body) : undefined
+  }).then(function(r){ return r.json(); }).then(function(j){ toast('OK: ' + (j.status || 'done')); refresh(); return j; });
+}
+function saveSetting(k, v){ var o = {}; o[k] = String(v); return post('/api/settings/set', o); }
+function speak(){ post('/api/speak', { text: document.getElementById('speak-text').value }); }
+function triggerHost(id){ post('/api/host/trigger', { id: id }); }
+function saveLocation(){
+  post('/api/location/set', {
+    lat: Number(document.getElementById('lat').value),
+    lon: Number(document.getElementById('lon').value),
+    mode: 'manual'
+  });
+}
+function saveKeys(){
+  var payload = {};
+  var map = {
+    'k-yt':'youtube_api_key',
+    'k-g':'google_api_key',
+    'k-wp':'windy_point_key',
+    'k-ww':'windy_webcams_key',
+    'k-wm':'windy_map_key'
+  };
+  Object.keys(map).forEach(function(id){
+    var v = document.getElementById(id).value.trim();
+    if(v){ payload[map[id]] = v; document.getElementById(id).value = ''; }
+  });
+  if(!Object.keys(payload).length){ toast('No new keys entered'); return; }
+  post('/api/settings/set', payload);
+}
+function refreshPlugin(id){ post('/api/plugins/' + encodeURIComponent(id) + '/refresh'); }
+function uploadPhoto(){
+  var f = document.getElementById('photo-file').files[0];
+  if(!f){ toast('Pick a photo first'); return; }
+  fetch('/api/photos/upload?name=' + encodeURIComponent(f.name), { method:'POST', body:f })
+    .then(function(r){ return r.json(); }).then(function(j){ toast('Uploaded ' + j.name); refresh(); });
+}
+function uploadClip(){
+  var f = document.getElementById('clip-file').files[0];
+  if(!f){ toast('Pick a clip first'); return; }
+  fetch('/api/host/upload?kind=bumpers&name=' + encodeURIComponent(f.name), { method:'POST', body:f })
+    .then(function(r){ return r.json(); }).then(function(j){ toast('Uploaded ' + j.path); });
+}
+function refresh(){
+  fetch('/api/status').then(function(r){ return r.json(); }).then(function(s){
+    document.getElementById('status-line').textContent = (s.city ? s.city + ', ' + s.state + ' ' + s.temp + 'F | ' : '') + s.mode + ' | v' + (s.rustVersion || s.version);
+    document.getElementById('raw-status').textContent = JSON.stringify(s, null, 2);
+  }).catch(function(){});
+  fetch('/api/settings/get').then(function(r){ return r.json(); }).then(function(g){
+    var st = g.settings || {};
+    if(st.lat) document.getElementById('lat').value = st.lat;
+    if(st.lon) document.getElementById('lon').value = st.lon;
+    if(st.crt_enabled) document.getElementById('crt').value = st.crt_enabled;
+    if(st.broadcast_era) document.getElementById('era').value = st.broadcast_era;
+  }).catch(function(){});
+}
+refresh();
+setInterval(refresh, 10000);
+</script>
+</body>
+</html>

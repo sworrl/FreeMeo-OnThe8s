@@ -2,12 +2,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::Local;
+use chrono::{Local, Utc};
+use freemeo_core::celestial::upcoming_moon_phases;
 use freemeo_core::clock::build_clock_state;
 use freemeo_core::photos::DisplayMode;
 use freemeo_core::voice::SpeakTrigger;
@@ -18,6 +19,8 @@ use tower_http::cors::{Any, CorsLayer};
 use crate::display::display_index;
 use crate::state::AppState;
 
+const CONTROL_HTML: &str = include_str!("../ui/control.html");
+
 pub fn router(state: Arc<AppState>) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -27,8 +30,13 @@ pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/", get(handle_root))
         .route("/display", get(display_index))
+        .route("/control", get(handle_control))
         .merge(shared_routes(state))
         .layer(cors)
+}
+
+async fn handle_control() -> Html<&'static str> {
+    Html(CONTROL_HTML)
 }
 
 pub fn shared_routes(state: Arc<AppState>) -> Router {
@@ -36,6 +44,19 @@ pub fn shared_routes(state: Arc<AppState>) -> Router {
         .route("/api/status", get(handle_status))
         .route("/api/weather", get(handle_weather))
         .route("/api/clock", get(handle_clock))
+        .route("/api/broadcast", get(handle_broadcast))
+        .route("/api/host/status", get(handle_host_status))
+        .route("/api/host/skits", get(handle_host_skits))
+        .route("/api/host/trigger", post(handle_host_trigger))
+        .route("/api/host/clip/*file", get(handle_host_clip))
+        .route(
+            "/api/host/upload",
+            post(handle_host_upload).layer(DefaultBodyLimit::max(50 * 1024 * 1024)),
+        )
+        .route(
+            "/api/system/install",
+            post(handle_system_install).layer(DefaultBodyLimit::max(100 * 1024 * 1024)),
+        )
         .route("/api/config", get(handle_config))
         .route("/api/time", get(handle_time))
         .route("/api/system/info", get(handle_system_info))
@@ -62,7 +83,10 @@ pub fn shared_routes(state: Arc<AppState>) -> Router {
         .route("/api/photos/next", post(handle_photos_next))
         .route("/api/photos/enable", post(handle_photos_enable))
         .route("/api/photos/disable", post(handle_photos_disable))
-        .route("/api/photos/upload", post(handle_photos_upload))
+        .route(
+            "/api/photos/upload",
+            post(handle_photos_upload).layer(DefaultBodyLimit::max(20 * 1024 * 1024)),
+        )
         .route("/api/photos/file", get(handle_photos_file))
         .route("/api/photos/delete", post(handle_photos_delete))
         .route("/api/plugins", get(handle_plugins_list))
@@ -77,6 +101,7 @@ pub fn shared_routes(state: Arc<AppState>) -> Router {
         .route("/api/pair/revoke", post(handle_pair_revoke))
         .route("/api/pair/verify", get(handle_pair_verify))
         .route("/onthe8s/*file", get(handle_onthe8s_asset))
+        .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .with_state(state)
 }
 
@@ -148,6 +173,204 @@ async fn handle_clock(State(s): State<Arc<AppState>>) -> Json<Value> {
     let sw = s.space_weather.current();
     let clock = build_clock_state(&s.settings, w, sw);
     Json(serde_json::to_value(clock).unwrap_or_else(|_| json!({})))
+}
+
+async fn handle_broadcast(State(s): State<Arc<AppState>>) -> Json<Value> {
+    let w = s.weather.current();
+    let sw = s.space_weather.current();
+    let clock = build_clock_state(&s.settings, w.clone(), sw.clone());
+    let moon_calendar = upcoming_moon_phases(Utc::now());
+    let host_active = s.host.active();
+    let plugins = s.plugins.list_json(&s.settings);
+
+    let city_up = if w.city.is_empty() {
+        "LOCAL AREA".to_string()
+    } else {
+        w.city.to_uppercase()
+    };
+    let trend_arrow = match w.pressure_trend.as_str() {
+        "rising" => "RISING",
+        "falling" => "FALLING",
+        _ => "STEADY",
+    };
+    let mut ldl_lines = vec![
+        format!("CONDITIONS AT {city_up}"),
+        format!(
+            "TEMP: {}F  FEELS LIKE: {}F  DEWPOINT: {}F",
+            if w.temp.is_empty() { "--" } else { &w.temp },
+            w.feels_like_f,
+            w.dewpoint_f
+        ),
+        format!(
+            "WIND: {} {} MPH  GUSTS: {} MPH  HUMIDITY: {}%",
+            w.wind_dir, w.wind_mph, w.wind_gust_mph, w.humidity_pct
+        ),
+        format!(
+            "VISIB: {:.1} MI  CEILING: {}  UV: {:.1}",
+            w.visibility_mi,
+            w.ceiling.to_uppercase(),
+            w.uv_index
+        ),
+        format!(
+            "BAROMETRIC PRESSURE: {:.2} IN. ({trend_arrow})",
+            w.pressure_inhg
+        ),
+        format!(
+            "AIR QUALITY INDEX: {} ({})  PM2.5: {:.1}",
+            w.air_quality.us_aqi,
+            w.air_quality.category.to_uppercase(),
+            w.air_quality.pm2_5
+        ),
+        format!(
+            "SPACE WEATHER: KP {:.1} {}  SOLAR WIND: {:.0} KM/S",
+            sw.kp_index,
+            sw.storm_level.to_uppercase(),
+            sw.solar_wind_kms
+        ),
+    ];
+    if let Some(q) = w.earthquakes.first() {
+        ldl_lines.push(format!(
+            "LATEST QUAKE: M{:.1} {}",
+            q.magnitude,
+            q.place.to_uppercase()
+        ));
+    }
+    if let Some(a) = w.alerts.first() {
+        ldl_lines.insert(0, format!("ALERT: {}", a.event.to_uppercase()));
+    }
+
+    Json(json!({
+        "clock": clock,
+        "weather": w,
+        "moon_calendar": moon_calendar,
+        "host_active": host_active,
+        "plugins": plugins,
+        "ldl_lines": ldl_lines,
+        "era": s.settings.get_or("broadcast_era", "allen_jackson"),
+        "crt_enabled": s.settings.is_truthy("crt_enabled"),
+    }))
+}
+
+async fn handle_host_status(State(s): State<Arc<AppState>>) -> Json<Value> {
+    Json(json!({
+        "active": s.host.active(),
+        "clips": s.host.list_clips(),
+    }))
+}
+
+async fn handle_host_skits(State(s): State<Arc<AppState>>) -> Json<Value> {
+    let w = s.weather.current();
+    let sw = s.space_weather.current();
+    let clock = build_clock_state(&s.settings, w.clone(), sw.clone());
+    let skits = s.host.catalog_skits(&w, &sw, Some(&clock));
+    Json(json!({ "skits": skits, "count": skits.len() }))
+}
+
+#[derive(Deserialize)]
+struct HostTriggerBody {
+    id: Option<String>,
+}
+
+async fn handle_host_trigger(
+    State(s): State<Arc<AppState>>,
+    body: Option<Json<HostTriggerBody>>,
+) -> Json<Value> {
+    let id = body.and_then(|b| b.id.clone());
+    let w = s.weather.current();
+    let sw = s.space_weather.current();
+    let clock = build_clock_state(&s.settings, w.clone(), sw.clone());
+    let skit = s.host.trigger(id.as_deref(), &w, &sw, Some(&clock));
+    Json(json!({ "status": "ok", "skit": skit }))
+}
+
+async fn handle_host_clip(
+    State(s): State<Arc<AppState>>,
+    Path(file): Path<String>,
+) -> Response {
+    let Ok(path) = s.host.resolve_clip(&file) else {
+        return (StatusCode::NOT_FOUND, "clip not found").into_response();
+    };
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => ([(header::CONTENT_TYPE, mime_for(&file))], bytes).into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, "read error").into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct HostUploadQuery {
+    name: String,
+    kind: Option<String>,
+}
+
+async fn handle_host_upload(
+    State(s): State<Arc<AppState>>,
+    Query(q): Query<HostUploadQuery>,
+    body: Bytes,
+) -> Response {
+    let kind = q.kind.as_deref().unwrap_or("bumpers");
+    match s.host.save_clip(kind, &q.name, &body) {
+        Ok(saved) => Json(json!({ "status": "ok", "path": saved })).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "status": "error", "message": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_system_install(State(s): State<Arc<AppState>>, body: Bytes) -> Response {
+    #[cfg(target_os = "android")]
+    {
+        use std::process::Command;
+        if body.is_empty() {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "status": "error", "message": "empty APK" })),
+            )
+                .into_response();
+        }
+        let stage_local = s.cfg.data_dir.join("remote_install.apk");
+        if let Err(e) = std::fs::write(&stage_local, &body) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "status": "error", "message": e.to_string() })),
+            )
+                .into_response();
+        }
+        let stage_cmd = format!(
+            "cp '{}' /data/local/tmp/ot8_ota.apk && chmod 644 /data/local/tmp/ot8_ota.apk && rm -f '{}'",
+            stage_local.display(),
+            stage_local.display()
+        );
+        let ok_stage = Command::new("su")
+            .args(["-c", &stage_cmd])
+            .status()
+            .map(|st| st.success())
+            .unwrap_or(false);
+        if !ok_stage {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "status": "error", "message": "su staging failed" })),
+            )
+                .into_response();
+        }
+        let _ = Command::new("su")
+            .args([
+                "-c",
+                "nohup sh -c 'sleep 1; pm install -r /data/local/tmp/ot8_ota.apk && am start -n com.onthe8s/com.weatherstartv.MainActivity; rm -f /data/local/tmp/ot8_ota.apk' >/data/local/tmp/ot8_ota.log 2>&1 </dev/null &",
+            ])
+            .spawn();
+        return Json(json!({ "status": "ok", "message": "Install started" })).into_response();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (s, body);
+        (
+            StatusCode::NOT_IMPLEMENTED,
+            Json(json!({ "status": "error", "message": "OTA install is Android-only" })),
+        )
+            .into_response()
+    }
 }
 
 async fn handle_config(State(s): State<Arc<AppState>>) -> Json<Value> {
@@ -533,15 +756,15 @@ async fn handle_pair_complete(
     State(s): State<Arc<AppState>>,
     Json(b): Json<PairCompleteBody>,
 ) -> Response {
-    match s.pairing.complete_pairing(
-        &b.pairing_id,
-        &b.phone_id,
-        &b.phone_name,
-        &b.app_cert_hash,
-        b.timestamp,
-        &b.nonce,
-        &b.signature,
-    ) {
+    match s.pairing.complete_pairing(&freemeo_core::pairing::CompletePairingReq {
+        pairing_id: &b.pairing_id,
+        phone_id: &b.phone_id,
+        phone_name: &b.phone_name,
+        app_cert_hash: &b.app_cert_hash,
+        timestamp_s: b.timestamp,
+        nonce: &b.nonce,
+        signature: &b.signature,
+    }) {
         Ok(true) => Json(json!({ "status": "ok", "paired": true })).into_response(),
         Ok(false) => (StatusCode::UNAUTHORIZED, Json(json!({ "status": "error", "message": "pairing verification failed" }))).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "status": "error", "message": e.to_string() }))).into_response(),

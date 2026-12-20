@@ -16,6 +16,8 @@ const PAIRING_TIMEOUT_MS: i64 = 300_000;
 const TIMESTAMP_WINDOW_S: i64 = 300;
 const MAX_NONCES: usize = 1000;
 const RATE_LIMIT_PER_MIN: usize = 60;
+const MAX_PAIRED_DEVICES: usize = 32;
+const MAX_RATE_TRACKED_KEYS: usize = 64;
 const PAIRING_FILE: &str = "pairing.json";
 
 type HmacSha512 = Hmac<Sha512>;
@@ -37,6 +39,26 @@ pub struct PairedDevice {
     pub last_seen: i64,
     pub permissions: Vec<String>,
     pub revoked: bool,
+}
+
+pub struct CompletePairingReq<'a> {
+    pub pairing_id: &'a str,
+    pub phone_id: &'a str,
+    pub phone_name: &'a str,
+    pub app_cert_hash: &'a str,
+    pub timestamp_s: i64,
+    pub nonce: &'a str,
+    pub signature: &'a str,
+}
+
+pub struct VerifyReq<'a> {
+    pub phone_id: &'a str,
+    pub method: &'a str,
+    pub path: &'a str,
+    pub timestamp_s: i64,
+    pub nonce: &'a str,
+    pub body: &'a [u8],
+    pub signature: &'a str,
 }
 
 struct PairingInner {
@@ -114,36 +136,30 @@ impl PairingManager {
         sha512_hex(msg.as_bytes())
     }
 
-    pub fn complete_pairing(
-        &self,
-        pairing_id: &str,
-        phone_id: &str,
-        phone_name: &str,
-        app_cert_hash: &str,
-        timestamp_s: i64,
-        nonce: &str,
-        signature: &str,
-    ) -> Result<bool> {
+    pub fn complete_pairing(&self, req: &CompletePairingReq<'_>) -> Result<bool> {
         let now_ms = Utc::now().timestamp_millis();
         let now_s = now_ms / 1000;
-        if (now_s - timestamp_s).abs() > TIMESTAMP_WINDOW_S {
+        if (now_s - req.timestamp_s).abs() > TIMESTAMP_WINDOW_S {
             return Ok(false);
         }
         let session = match self.active_pairing() {
-            Some(s) if s.pairing_id == pairing_id => s,
+            Some(s) if s.pairing_id == req.pairing_id => s,
             _ => return Ok(false),
         };
-        let secret = self.derive_secret(&session.code, pairing_id, phone_id);
-        let canonical = format!("PAIR|{pairing_id}|{phone_id}|{timestamp_s}|{nonce}");
-        if !verify_hmac(&canonical, &secret, signature) {
+        let secret = self.derive_secret(&session.code, req.pairing_id, req.phone_id);
+        let canonical = format!(
+            "PAIR|{}|{}|{}|{}",
+            req.pairing_id, req.phone_id, req.timestamp_s, req.nonce
+        );
+        if !verify_hmac(&canonical, &secret, req.signature) {
             return Ok(false);
         }
         let secret_hash = sha512_hex(secret.as_bytes());
         let dev = PairedDevice {
-            phone_id: phone_id.to_string(),
-            phone_name: phone_name.to_string(),
+            phone_id: req.phone_id.to_string(),
+            phone_name: req.phone_name.to_string(),
             secret_hash,
-            app_cert_hash: app_cert_hash.to_string(),
+            app_cert_hash: req.app_cert_hash.to_string(),
             paired_at: now_ms,
             last_seen: now_ms,
             permissions: vec!["upload".into(), "control".into()],
@@ -155,58 +171,69 @@ impl PairingManager {
                 .write()
                 .map_err(|_| CoreError::Crypto("pairing lock poisoned".into()))?;
             g.active = None;
-            g.devices.retain(|d| d.phone_id != phone_id);
+            g.devices.retain(|d| d.phone_id != req.phone_id);
+            if g.devices.len() >= MAX_PAIRED_DEVICES {
+                g.devices.remove(0);
+            }
             g.devices.push(dev);
         }
         self.persist()?;
         Ok(true)
     }
 
-    pub fn verify_request(
-        &self,
-        phone_id: &str,
-        method: &str,
-        path: &str,
-        timestamp_s: i64,
-        nonce: &str,
-        body: &[u8],
-        signature: &str,
-    ) -> bool {
+    pub fn verify_request(&self, req: &VerifyReq<'_>) -> bool {
         let now_ms = Utc::now().timestamp_millis();
         let now_s = now_ms / 1000;
-        if (now_s - timestamp_s).abs() > TIMESTAMP_WINDOW_S {
+        if (now_s - req.timestamp_s).abs() > TIMESTAMP_WINDOW_S {
             return false;
         }
         let mut g = match self.inner.write() {
             Ok(g) => g,
             Err(_) => return false,
         };
-        if g.nonces.contains(nonce) {
+        if g.nonces.contains(req.nonce) {
             return false;
         }
-        let window = g.rate_window.entry(phone_id.to_string()).or_default();
+        if !g.rate_window.contains_key(req.phone_id) && g.rate_window.len() >= MAX_RATE_TRACKED_KEYS
+        {
+            g.rate_window.retain(|_, ts| {
+                ts.retain(|t| now_ms - *t < 60_000);
+                !ts.is_empty()
+            });
+            if g.rate_window.len() >= MAX_RATE_TRACKED_KEYS {
+                return false;
+            }
+        }
+        let window = g.rate_window.entry(req.phone_id.to_string()).or_default();
         window.retain(|t| now_ms - *t < 60_000);
         if window.len() >= RATE_LIMIT_PER_MIN {
             return false;
         }
         window.push(now_ms);
 
-        let secret_hash = match g.devices.iter().find(|d| d.phone_id == phone_id && !d.revoked) {
+        let secret_hash = match g
+            .devices
+            .iter()
+            .find(|d| d.phone_id == req.phone_id && !d.revoked)
+        {
             Some(d) => d.secret_hash.clone(),
             None => return false,
         };
-        let body_hash = sha512_hex(body);
-        let canonical = format!("{method}|{path}|{timestamp_s}|{nonce}|{body_hash}");
-        if !verify_hmac(&canonical, &secret_hash, signature) {
+        let body_hash = sha512_hex(req.body);
+        let canonical = format!(
+            "{}|{}|{}|{}|{body_hash}",
+            req.method, req.path, req.timestamp_s, req.nonce
+        );
+        if !verify_hmac(&canonical, &secret_hash, req.signature) {
             return false;
         }
-        g.nonces.insert(nonce.to_string());
-        g.nonce_order.push(nonce.to_string());
+        g.nonces.insert(req.nonce.to_string());
+        g.nonce_order.push(req.nonce.to_string());
         if g.nonce_order.len() > MAX_NONCES {
             let old = g.nonce_order.remove(0);
             g.nonces.remove(&old);
         }
-        if let Some(d) = g.devices.iter_mut().find(|d| d.phone_id == phone_id) {
+        if let Some(d) = g.devices.iter_mut().find(|d| d.phone_id == req.phone_id) {
             d.last_seen = now_ms;
         }
         true
@@ -254,7 +281,9 @@ pub fn sha512_hex(data: &[u8]) -> String {
 }
 
 pub fn hmac_sha512_hex(data: &str, key: &str) -> String {
-    let mut mac = HmacSha512::new_from_slice(key.as_bytes()).expect("hmac key");
+    let Ok(mut mac) = HmacSha512::new_from_slice(key.as_bytes()) else {
+        return String::new();
+    };
     mac.update(data.as_bytes());
     hex::encode(mac.finalize().into_bytes())
 }
@@ -286,15 +315,34 @@ mod tests {
         let phone = "phone-1";
         let secret = mgr.derive_secret(&sess.code, &sess.pairing_id, phone);
         let sig = hmac_sha512_hex(&format!("PAIR|{}|{phone}|{ts}|n1", sess.pairing_id), &secret);
-        assert!(mgr.complete_pairing(&sess.pairing_id, phone, "Pixel", "cert", ts, "n1", &sig).unwrap());
+        assert!(mgr
+            .complete_pairing(&CompletePairingReq {
+                pairing_id: &sess.pairing_id,
+                phone_id: phone,
+                phone_name: "Pixel",
+                app_cert_hash: "cert",
+                timestamp_s: ts,
+                nonce: "n1",
+                signature: &sig,
+            })
+            .unwrap());
 
         let sh = sha512_hex(secret.as_bytes());
         let body = b"hello";
         let bh = sha512_hex(body);
         let req_sig = hmac_sha512_hex(&format!("POST|/api/photos/upload|{ts}|n2|{bh}"), &sh);
-        assert!(mgr.verify_request(phone, "POST", "/api/photos/upload", ts, "n2", body, &req_sig));
+        let vreq = VerifyReq {
+            phone_id: phone,
+            method: "POST",
+            path: "/api/photos/upload",
+            timestamp_s: ts,
+            nonce: "n2",
+            body,
+            signature: &req_sig,
+        };
+        assert!(mgr.verify_request(&vreq));
         // Replay rejected
-        assert!(!mgr.verify_request(phone, "POST", "/api/photos/upload", ts, "n2", body, &req_sig));
+        assert!(!mgr.verify_request(&vreq));
 
         let _ = fs::remove_dir_all(&dir);
     }

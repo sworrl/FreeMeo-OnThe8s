@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{Local, Timelike};
 use freemeo_core::config::SettingsStore;
+use freemeo_core::host::HostManager;
 use freemeo_core::music::MusicController;
 use freemeo_core::pairing::PairingManager;
 use freemeo_core::photos::PhotoManager;
@@ -33,6 +34,7 @@ pub struct AppState {
     pub photos: PhotoManager,
     pub pairing: PairingManager,
     pub music: MusicController,
+    pub host: HostManager,
     pub http: reqwest::Client,
     pub started_at: Instant,
 }
@@ -44,6 +46,7 @@ impl AppState {
         let photos = PhotoManager::open(&cfg.photos_dir)?;
         let pairing = PairingManager::open(&cfg.data_dir, &cfg.device_seed)?;
         let music = MusicController::from_settings(&settings);
+        let host = HostManager::open(&cfg.data_dir)?;
         let voice = VoiceEngine::new();
         voice.set_muted(settings.is_truthy("voice_muted"));
 
@@ -56,7 +59,9 @@ impl AppState {
         }
 
         let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
+            .pool_max_idle_per_host(2)
+            .pool_idle_timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(12))
             .build()
             .unwrap_or_default();
 
@@ -70,6 +75,7 @@ impl AppState {
             photos,
             pairing,
             music,
+            host,
             http,
             started_at: Instant::now(),
         }))
