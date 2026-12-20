@@ -1,0 +1,20 @@
+[package]
+name = "freemeo-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "freemeo"
+path = "src/main.rs"
+
+[dependencies]
+freemeo-core.workspace = true
+freemeo-server.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

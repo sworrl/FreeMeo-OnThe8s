@@ -151,3 +151,10 @@ _downloads/
 # Claude / AI assistant
 # ---------------------
 .claude/
+
+# ---------------------
+# Rust build outputs
+# ---------------------
+src/freemeo-rust/target/
+target/
+**/*.rs.bk

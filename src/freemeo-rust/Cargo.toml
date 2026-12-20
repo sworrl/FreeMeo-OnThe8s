@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/freemeo-core",
+    "crates/freemeo-server",
+    "crates/freemeo-cli",
+    "crates/freemeo-ffi",
+]
+
+[workspace.package]
+version = "9.6.0-rust"
+edition = "2021"
+license = "GPL-3.0"
+authors = ["Justin Earl <FalconTechnix>"]
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs", "signal"] }
+axum = { version = "0.7", features = ["query", "json"] }
+tower-http = { version = "0.6", features = ["cors", "fs"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+chacha20poly1305 = "0.10"
+sha2 = "0.10"
+hmac = "0.12"
+hex = "0.4"
+base64 = "0.22"
+rand = "0.8"
+regex = "1"
+clap = { version = "4", features = ["derive"] }
+thiserror = "2"
+freemeo-core = { path = "crates/freemeo-core" }
+freemeo-server = { path = "crates/freemeo-server" }

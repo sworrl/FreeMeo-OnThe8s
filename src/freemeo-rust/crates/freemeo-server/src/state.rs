@@ -1,0 +1,127 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use chrono::{Local, Timelike};
+use freemeo_core::config::SettingsStore;
+use freemeo_core::music::MusicController;
+use freemeo_core::pairing::PairingManager;
+use freemeo_core::photos::PhotoManager;
+use freemeo_core::plugins::PluginManager;
+use freemeo_core::space_weather::SpaceWeatherCache;
+use freemeo_core::voice::{SpeakTrigger, VoiceEngine};
+use freemeo_core::weather::WeatherCache;
+use tracing::{info, warn};
+
+#[derive(Debug, Clone)]
+pub struct ServerConfig {
+    pub assets_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub photos_dir: PathBuf,
+    pub device_seed: String,
+    pub api_port: u16,
+    pub display_port: u16,
+}
+
+pub struct AppState {
+    pub cfg: ServerConfig,
+    pub settings: SettingsStore,
+    pub weather: WeatherCache,
+    pub space_weather: SpaceWeatherCache,
+    pub voice: VoiceEngine,
+    pub plugins: PluginManager,
+    pub photos: PhotoManager,
+    pub pairing: PairingManager,
+    pub music: MusicController,
+    pub http: reqwest::Client,
+    pub started_at: Instant,
+}
+
+impl AppState {
+    pub fn init(cfg: ServerConfig) -> freemeo_core::Result<Arc<Self>> {
+        let settings = SettingsStore::open(&cfg.data_dir)?;
+        let plugins = PluginManager::load(&cfg.assets_dir, &cfg.data_dir)?;
+        let photos = PhotoManager::open(&cfg.photos_dir)?;
+        let pairing = PairingManager::open(&cfg.data_dir, &cfg.device_seed)?;
+        let music = MusicController::from_settings(&settings);
+        let voice = VoiceEngine::new();
+        voice.set_muted(settings.is_truthy("voice_muted"));
+
+        let manifest_path = cfg.assets_dir.join("voice_manifest_v4.json");
+        if manifest_path.exists() {
+            match voice.load_manifest(&manifest_path) {
+                Ok(n) => info!("Loaded Allen lexicon: {n} phrases"),
+                Err(e) => warn!("Failed to load voice manifest: {e}"),
+            }
+        }
+
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .build()
+            .unwrap_or_default();
+
+        Ok(Arc::new(Self {
+            cfg,
+            settings,
+            weather: WeatherCache::default(),
+            space_weather: SpaceWeatherCache::default(),
+            voice,
+            plugins,
+            photos,
+            pairing,
+            music,
+            http,
+            started_at: Instant::now(),
+        }))
+    }
+
+    pub fn spawn_background_tasks(self: &Arc<Self>) {
+        // Initial + periodic weather refresh (every 10 min)
+        let s = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let lat = s.settings.get_f64("lat", 39.7033);
+                let lon = s.settings.get_f64("lon", -80.0682);
+                let _ = s.weather.refresh_if_needed(&s.http, lat, lon, false).await;
+                let _ = s.space_weather.fetch(&s.http).await;
+                tokio::time::sleep(Duration::from_secs(600)).await;
+            }
+        });
+
+        // Initial + periodic plugin refresh (every 5 min check)
+        let s = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            loop {
+                for id in s.plugins.list_ids() {
+                    let _ = s.plugins.refresh_plugin(&id, &s.http, &s.settings).await;
+                }
+                tokio::time::sleep(Duration::from_secs(300)).await;
+            }
+        });
+
+        // :x8 Local-on-the-8s announcement watcher (respects v9.5.3 mute ordering)
+        let s = self.clone();
+        tokio::spawn(async move {
+            let mut last_min = 99u32;
+            loop {
+                tokio::time::sleep(Duration::from_secs(15)).await;
+                let now = Local::now();
+                let m = now.minute();
+                if m != last_min && m % 10 == 8 {
+                    last_min = m;
+                    s.voice.set_muted(s.settings.is_truthy("voice_muted"));
+                    let _ = s.voice.speak(
+                        "Now it's time for your Local on the 8's",
+                        SpeakTrigger::WeatherCycle,
+                        &s.settings,
+                    );
+                }
+            }
+        });
+    }
+
+    pub fn app_uptime_sec(&self) -> u64 {
+        self.started_at.elapsed().as_secs()
+    }
+}

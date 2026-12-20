@@ -1,0 +1,15 @@
+[package]
+name = "freemeo-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "freemeo_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+freemeo-core.workspace = true
+freemeo-server.workspace = true
+tokio.workspace = true
