@@ -2,13 +2,26 @@ param(
     [Parameter(Mandatory=$true)][string]$ApkPath,
     [string]$FrameIp = "10.3.70.255",
     [int]$Port = 8088,
-    [int]$WaitSeconds = 20
+    [int]$InitialWaitSeconds = 15,
+    [int]$TimeoutSeconds = 180
 )
 
 $ErrorActionPreference = "Stop"
 
 if (-not (Test-Path $ApkPath)) { throw "APK not found: $ApkPath" }
 $size = (Get-Item $ApkPath).Length
+
+$preUptime = $null
+$preVersion = $null
+try {
+    $pre = Invoke-RestMethod -Uri "http://${FrameIp}:${Port}/api/status" -TimeoutSec 5
+    $preUptime = $pre.appUptimeSec
+    $preVersion = $pre.version
+    Write-Host "==> Pre-OTA status: version=$preVersion appUptimeSec=$preUptime"
+} catch {
+    Write-Host "==> Pre-OTA status unavailable: $($_.Exception.Message)"
+}
+
 Write-Host "==> Uploading $ApkPath ($size bytes) to http://${FrameIp}:${Port}/api/system/install ..."
 
 Add-Type -AssemblyName System.Net.Http
@@ -32,18 +45,32 @@ try {
     $handler.Dispose()
 }
 
-Write-Host "==> Waiting ${WaitSeconds}s for detached install + relaunch..."
-Start-Sleep -Seconds $WaitSeconds
+Write-Host "==> Waiting ${InitialWaitSeconds}s before polling for restart (timeout ${TimeoutSeconds}s)..."
+Start-Sleep -Seconds $InitialWaitSeconds
 
-for ($i = 1; $i -le 4; $i++) {
+$deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+$sawDrop = $false
+$lastUptime = $preUptime
+$attempt = 0
+
+while ((Get-Date) -lt $deadline) {
+    $attempt++
     try {
-        $status = Invoke-RestMethod -Uri "http://${FrameIp}:${Port}/api/status" -TimeoutSec 8
-        Write-Host "==> Live frame status (attempt $i):"
-        $status | ConvertTo-Json -Depth 4
-        exit 0
+        $status = Invoke-RestMethod -Uri "http://${FrameIp}:${Port}/api/status" -TimeoutSec 5
+        $curUptime = $status.appUptimeSec
+        $restarted = $sawDrop -or (($null -ne $lastUptime) -and ($curUptime -lt $lastUptime)) -or (($null -ne $preUptime) -and ($curUptime -lt $preUptime))
+        if ($restarted) {
+            Write-Host "==> Restart confirmed (attempt $attempt, version=$($status.version), appUptimeSec=$curUptime):"
+            $status | ConvertTo-Json -Depth 4
+            exit 0
+        }
+        Write-Host "    Attempt $attempt : old process still up (version=$($status.version), appUptimeSec=$curUptime)"
+        $lastUptime = $curUptime
     } catch {
-        Write-Host "    Attempt $i failed: $($_.Exception.Message)"
-        Start-Sleep -Seconds 5
+        $sawDrop = $true
+        Write-Host "    Attempt $attempt : frame restarting ($($_.Exception.Message))"
     }
+    Start-Sleep -Seconds 5
 }
-throw "Frame did not respond on http://${FrameIp}:${Port}/api/status after OTA"
+
+throw "Timed out after ${TimeoutSeconds}s waiting for frame restart on http://${FrameIp}:${Port}/api/status"
