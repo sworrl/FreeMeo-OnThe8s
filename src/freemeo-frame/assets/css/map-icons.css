@@ -1,0 +1,15 @@
+/* map-icons.css — Regional/travel icon scaling */
+/* ES5/Chrome 30 compatible — use -webkit- prefixes */
+
+/* Map/regional icons: 50% larger (they display too small on the map) */
+.regional-forecast .location .icon img {
+    -webkit-transform: scale(1.5) !important;
+    transform: scale(1.5) !important;
+    -webkit-transform-origin: center center !important;
+    transform-origin: center center !important;
+}
+
+.travel .travel-row .icon img {
+    -webkit-transform: scale(1.3) !important;
+    transform: scale(1.3) !important;
+}

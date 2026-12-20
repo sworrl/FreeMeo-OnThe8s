@@ -1,0 +1,31 @@
+{
+  "id": "kvn-aust",
+  "name": "KVN AUST Recycle Bin",
+  "version": "2.0.0",
+  "author": "FalconTechnix",
+  "description": "YouTube's Recycle Bin — Community zero-view discovery leaderboard with rarity tiers, daily challenge, and live stats",
+  "card": "card.html",
+  "display": {
+    "mode": "both",
+    "frequency": 12,
+    "duration": 15000,
+    "position": "fullscreen"
+  },
+  "data": {
+    "url": "https://kvnaust.falcontechnix.com/KVN_AUST/finds.php?limit=15&order=asc",
+    "refreshInterval": 180,
+    "headers": {}
+  },
+  "settings": {
+    "username": {
+      "type": "string",
+      "default": "",
+      "label": "Your username (highlights your finds)"
+    },
+    "showRarity": {
+      "type": "boolean",
+      "default": "true",
+      "label": "Color rows by rarity tier"
+    }
+  }
+}

@@ -1,0 +1,209 @@
+/* crt-effect.css — Realistic CRT monitor simulation
+ * Targets Bromite 95 / Android 6 (Chrome ~50 baseline)
+ * NO conic-gradient, NO backdrop-filter, NO complex clip-path
+ * Uses: linear-gradient, radial-gradient, opacity, transforms, -webkit- prefixes
+ */
+
+/* ========================================================================
+ * 1. PHOSPHOR BLOOM — slight brightness/saturation boost + phosphor blur
+ * Real CRTs had phosphor persistence causing a soft glow.
+ * NOTE: CSS filter on the root container forces the entire subtree into one
+ * offscreen bitmap, blocking GPU compositing of child elements and making
+ * all scrolling/animation inside crawl on low-end hardware. Omitted.
+ * ======================================================================== */
+
+/* ========================================================================
+ * 2. SCANLINES — horizontal dark lines at ~2px intervals
+ * Real CRTs draw odd/even lines alternately; the gap between is visible.
+ * We use a repeating-linear-gradient on a pseudo-element overlay.
+ * ======================================================================== */
+#divTwc.crt-on::after {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    /* 1px dark line, 1px transparent = 2px pitch, authentic scanline density */
+    background: repeating-linear-gradient(
+        0deg,
+        rgba(0, 0, 0, 0.0)  0px,
+        rgba(0, 0, 0, 0.0)  1px,
+        rgba(0, 0, 0, 0.12) 1px,
+        rgba(0, 0, 0, 0.12) 2px
+    );
+    pointer-events: none;
+    z-index: 9990;
+}
+
+/* ========================================================================
+ * 3. RGB SUB-PIXEL FRINGING — vertical RGB stripes simulating shadow mask
+ * Real CRTs have red/green/blue phosphor triads visible up close.
+ * 3px repeating pattern: R, G, B columns at very low opacity.
+ * ======================================================================== */
+.crt-rgb-mask {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    /* Three-color sub-pixel stripe pattern */
+    background: repeating-linear-gradient(
+        90deg,
+        rgba(255, 0, 0, 0.03)   0px,
+        rgba(255, 0, 0, 0.03)   1px,
+        rgba(0, 255, 0, 0.03)   1px,
+        rgba(0, 255, 0, 0.03)   2px,
+        rgba(0, 100, 255, 0.03) 2px,
+        rgba(0, 100, 255, 0.03) 3px
+    );
+    pointer-events: none;
+    z-index: 9991;
+}
+
+/* ========================================================================
+ * 4. VIGNETTE — edge darkening simulating CRT screen curvature
+ * The edges and corners of a real CRT are dimmer due to the curved glass
+ * and electron beam deflection angle.
+ * ======================================================================== */
+#divTwc.crt-on::before {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    /* Multi-stop radial gradient for natural falloff */
+    background: radial-gradient(
+        ellipse at center,
+        transparent 55%,
+        rgba(0, 0, 0, 0.08) 70%,
+        rgba(0, 0, 0, 0.22) 85%,
+        rgba(0, 0, 0, 0.45) 100%
+    );
+    pointer-events: none;
+    z-index: 9989;
+}
+
+/* ========================================================================
+ * 5. PHOSPHOR GLOW — subtle bright halo at screen center
+ * CRT center is slightly brighter than edges (hot spot).
+ * Layered behind the vignette to create depth.
+ * ======================================================================== */
+.crt-glow {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: radial-gradient(
+        ellipse at center,
+        rgba(180, 200, 255, 0.04) 0%,
+        rgba(180, 200, 255, 0.02) 40%,
+        transparent 70%
+    );
+    pointer-events: none;
+    z-index: 9988;
+}
+
+/* ========================================================================
+ * 6. BARREL DISTORTION FEEL — slight inward shadow at all four edges
+ * Real CRTs curve inward; we simulate this with four edge gradients
+ * stacked on one element, creating the illusion of barrel curvature.
+ * ======================================================================== */
+.crt-barrel {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    pointer-events: none;
+    z-index: 9987;
+    /* Four edge shadows overlaid: top, bottom, left, right */
+    background:
+        /* Top edge inward shadow */
+        linear-gradient(180deg, rgba(0,0,0,0.08) 0%, transparent 3%),
+        /* Bottom edge inward shadow */
+        linear-gradient(0deg,   rgba(0,0,0,0.08) 0%, transparent 3%),
+        /* Left edge inward shadow */
+        linear-gradient(90deg,  rgba(0,0,0,0.08) 0%, transparent 3%),
+        /* Right edge inward shadow */
+        linear-gradient(270deg, rgba(0,0,0,0.08) 0%, transparent 3%);
+    background-size: 100% 100%;
+    background-repeat: no-repeat;
+}
+
+/* ========================================================================
+ * 7. SCREEN FLICKER — subtle brightness oscillation
+ * Old CRTs had a visible 60Hz flicker, especially in peripheral vision.
+ * We use a very subtle opacity animation on the scanline layer.
+ * ======================================================================== */
+@-webkit-keyframes crt-flicker {
+    0%   { opacity: 1.0; }
+    5%   { opacity: 0.98; }
+    10%  { opacity: 1.0; }
+    15%  { opacity: 0.99; }
+    20%  { opacity: 1.0; }
+    50%  { opacity: 0.985; }
+    80%  { opacity: 1.0; }
+    95%  { opacity: 0.99; }
+    100% { opacity: 1.0; }
+}
+@keyframes crt-flicker {
+    0%   { opacity: 1.0; }
+    5%   { opacity: 0.98; }
+    10%  { opacity: 1.0; }
+    15%  { opacity: 0.99; }
+    20%  { opacity: 1.0; }
+    50%  { opacity: 0.985; }
+    80%  { opacity: 1.0; }
+    95%  { opacity: 0.99; }
+    100% { opacity: 1.0; }
+}
+
+#divTwc.crt-on {
+    -webkit-animation: crt-flicker 4s infinite;
+    animation: crt-flicker 4s infinite;
+}
+
+/* ========================================================================
+ * 8. CHROMATIC ABERRATION — omitted on container.
+ * text-shadow on a container paints every text node twice, which is
+ * expensive across a full weather page. The RGB mask overlay (section 3)
+ * gives a similar sub-pixel colour-fringe effect at zero paint cost.
+ * ======================================================================== */
+
+/* ========================================================================
+ * 9. INTERLACE SHIMMER — alternate scanline brightness shift
+ * On interlaced CRTs, odd and even fields alternate, causing shimmer
+ * on horizontal edges. This is a secondary overlay that shifts position.
+ * ======================================================================== */
+@-webkit-keyframes crt-interlace {
+    0%   { -webkit-transform: translateY(0px); transform: translateY(0px); }
+    50%  { -webkit-transform: translateY(1px); transform: translateY(1px); }
+    100% { -webkit-transform: translateY(0px); transform: translateY(0px); }
+}
+@keyframes crt-interlace {
+    0%   { transform: translateY(0px); }
+    50%  { transform: translateY(1px); }
+    100% { transform: translateY(0px); }
+}
+
+.crt-interlace {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: repeating-linear-gradient(
+        0deg,
+        transparent 0px,
+        transparent 2px,
+        rgba(255, 255, 255, 0.015) 2px,
+        rgba(255, 255, 255, 0.015) 4px
+    );
+    pointer-events: none;
+    z-index: 9992;
+    -webkit-animation: crt-interlace 0.5s steps(2) infinite;
+    animation: crt-interlace 0.5s steps(2) infinite;
+}

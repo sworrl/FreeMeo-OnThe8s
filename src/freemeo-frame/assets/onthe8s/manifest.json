@@ -1,0 +1,12 @@
+{
+	"name": "On the 8's",
+	"icons": [
+		{
+			"src": "/images/logos/logo192.png",
+			"sizes": "192x192",
+			"type": "images/png"
+		}
+	],
+	"start_url": "/",
+	"display": "standalone"
+}

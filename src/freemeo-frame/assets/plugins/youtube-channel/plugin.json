@@ -1,0 +1,56 @@
+{
+  "id": "youtube-channel",
+  "name": "YouTube Channel",
+  "version": "1.1.0",
+  "author": "FalconTechnix",
+  "description": "Creator dashboard for one YouTube channel: subscribers, views and uploads with 24 h / 7 d deltas, the latest uploads, and a random video from the channel played in the card.",
+  "card": "card.html",
+  "display": {
+    "mode": "both",
+    "frequency": 6,
+    "duration": 30000,
+    "position": "fullscreen",
+    "origin": "http"
+  },
+  "data": {
+    "provider": "youtube",
+    "refreshInterval": 600
+  },
+  "settings": {
+    "channel": {
+      "type": "string",
+      "default": "@Fog-Bank",
+      "label": "Channel (@handle or UC… id)"
+    },
+    "playVideo": {
+      "type": "boolean",
+      "default": "true",
+      "label": "Play a random video in the card"
+    },
+    "sound": {
+      "type": "boolean",
+      "default": "false",
+      "label": "Play video sound"
+    },
+    "kinds": {
+      "type": "string",
+      "default": "all",
+      "label": "Video kinds to pick from (all, or comma list of hourly, daily, short, other)"
+    },
+    "introSeconds": {
+      "type": "number",
+      "default": "8",
+      "label": "Seconds of stats before the video starts"
+    },
+    "minSeconds": {
+      "type": "number",
+      "default": "20",
+      "label": "Minimum playback (short videos loop to fill)"
+    },
+    "maxSeconds": {
+      "type": "number",
+      "default": "90",
+      "label": "Maximum playback before the card ends"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+/* extended-forecast.css — Extended forecast overrides */
+/* ES5/Chrome 30 compatible — use -webkit- prefixes */
+
+/* Extended forecast: let ws4kp handle all layout + 2.png background. */
+/* Only enhance text colors to match classic TWC style. */
+.extended-forecast .day .date { color: #ffd700 !important; }
+.extended-forecast .day .temperatures .label { color: #ffd700 !important; }

@@ -1,0 +1,16 @@
+/* logo.css — Logo and title positioning */
+/* ES5/Chrome 30 compatible — use -webkit- prefixes */
+
+/* Logo positioning -- shift up and left so it overlays like classic TWC */
+/* Shift the logo down so its vertical center aligns with the orange
+ * chevron bar's center (~y=34). Logo is 79px tall, so top = 34-(79/2) ≈ -5.
+ * But we want it slightly INTO the blue box below (classic TWC overlap),
+ * so use top:8 which puts the center at y=47 — solidly in the lower half
+ * of the chevron, bottom hanging into the box. Adjust ±2px to taste. */
+.header .logo { top: 12px !important; left: 6px !important; }
+.header .logo img { width: 100px !important; height: auto !important; }
+
+/* Title text — shift left closer to logo */
+.header .title { left: 110px !important; }
+.header .title.single { left: 110px !important; }
+.header .title.dual { left: 110px !important; }

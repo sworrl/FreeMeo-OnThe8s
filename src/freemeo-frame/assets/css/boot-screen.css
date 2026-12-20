@@ -1,0 +1,38 @@
+/* boot-screen.css — Boot/loading screen styles */
+/* ES5/Chrome 30 compatible — use -webkit- prefixes */
+
+/* Hide non-kiosk chrome */
+.content-wrapper { display: none !important; }
+#divQuery { display: none !important; }
+#divTwcBottom { display: none !important; }
+
+/* Black background, no overflow */
+html, body {
+    background: #000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+}
+
+/* Boot screen: position as overlay but DON'T force display -- let ws4kp hide it */
+#loading {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    z-index: 9999 !important;
+    overflow: hidden !important;
+    padding: 10px !important;
+    -webkit-box-sizing: border-box !important;
+    box-sizing: border-box !important;
+}
+
+/* Compact boot content -- logo bigger, hide "ON THE 8'S" title text */
+#loading > div { gap: 6px !important; }
+#loading > div > img { width: 130px !important; height: auto !important; }
+#loading .title { display: none !important; }
+#loading .instructions { display: none !important; }
+#loading > div > div { gap: 4px !important; margin: 0 !important; }
+#loading > div > div > img { max-width: 180px !important; max-height: 40px !important; }
+#loading .boot-bar-container { margin-top: 6px !important; }

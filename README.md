@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.7.2-blue" alt="Version 0.7.2">
+  <img src="https://img.shields.io/badge/version-9.5.3-blue" alt="Version 9.5.3">
   <a href="#supported-platforms"><img src="https://img.shields.io/badge/Android-6.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 6.0+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-orange" alt="GPL-3.0 License"></a>
   <img src="https://img.shields.io/badge/built%20with-Kotlin-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin">
@@ -239,20 +239,17 @@ The primary target hardware is the 7-inch Frameo digital photo frame -- a $40 de
 ### Source Files
 
 ```
-src/onthe8s-native/app/src/main/java/com/onthe8s/
-  ui/MainActivity.kt              Main activity, kiosk shell, display and voice scheduling
-  ui/BootScreen.kt                Boot animation
-  ui/ClockOverlay.kt              Clock/weather overlay on photos
-  ui/OnThe8sTransition.kt         "Local on the 8's" transition card
-  engine/ScreenCycler.kt          Weather screen cycle and voice-hold pacing
-  engine/WeatherRenderer.kt       Canvas-based weather display renderer
-  voice/VocalLocalService.kt      Allen Jackson clip playback engine (session-gated)
-  voice/VoiceScript.kt            Screen-to-clip-key script builder
-  voice/NightMode.kt              Quiet hours schedule
-  api/HomeAssistantApi.kt         REST API on port 8088 (including /api/settings/get|set)
-  api/MusicService.kt             FalconTechnix music streaming client
-  api/SecurePrefs.kt              Encrypted preferences (Tink)
-  photos/PhotoSlideshowController.kt Photo slideshow and collage controller
+src/freemeo-frame/
+  README.md                       Baseline notes and v9.5.3 fixes
+  AndroidManifest.xml             Package com.onthe8s, launcher com.weatherstartv.MainActivity
+  deploy_frame.ps1                LAN HTTP OTA flasher (POST /api/system/install)
+  assets/onthe8s/                 WeatherStar 4000+ HTML/CSS/JS, backgrounds, icons, Star4000 fonts
+  assets/plugins/                 kvn-aust and youtube-channel (Fog-Bank) cards
+  assets/                         Kiosk overlay, music, settings, location, displays, weather-bridge
+  res/layout/                     activity_main.xml, dialog_settings.xml, custom_dialog.xml
+  reference-src/com/weatherstartv/ Decompiled reference source (MainActivity, ClockOverlayDrawable,
+                                  SolarArcView, SparklineView, HomeAssistantApi, VocalLocalService,
+                                  LocationBridge, PhotoFrameController, PluginManager, YouTubeChannelClient)
   weather/NWSClient.kt            NWS API client
 
 src/freemeo-link/                 FreeMeo Link v2.1.0 Android phone companion
@@ -479,15 +476,11 @@ FreeMeo/
   CHANGELOG.md                 Version history
   API_DOCS.md                  API documentation
   src/
-    onthe8s-native/            Frame app (Kotlin + Canvas, applicationId com.onthe8s)
-      app/src/main/
-        java/com/onthe8s/      Kotlin source files
-        assets/                Fonts, icons, branding, and bundled voice clips
-        res/                   Android resources (layouts, drawables, values)
-      app/build.gradle         App-level build config
-      build.gradle             Project-level build config
-      gradlew                  Gradle wrapper
-      deploy_frame.sh          Build, v1+v2 sign, and deploy script
+    freemeo-frame/             Frame app v9.5.3 baseline (WebView + WeatherStar 4000+, com.onthe8s)
+      assets/                  WeatherStar 4000+ assets, plugin cards, kiosk JS/CSS
+      res/layout/              Frame UI layouts (ClockOverlayDrawable, SolarArcView, SparklineView)
+      reference-src/           Decompiled Kotlin/Java reference source (baseline for Rust port)
+      deploy_frame.ps1         One-command LAN HTTP OTA flasher
     freemeo-link/              FreeMeo Link v2.1.0 Android phone companion
   docs/
     JAILBREAK_GUIDE.md         Frameo installation guide (5 methods)

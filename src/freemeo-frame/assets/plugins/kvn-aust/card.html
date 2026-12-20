@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280,height=800,initial-scale=1">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=Space+Mono:wght@700&display=swap');
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+  --bg:#0d0d14;--card:#161625;--card2:#1e1e32;--border:#252540;
+  --text:#eee;--muted:#666;--accent:#e74c3c;
+}
+body{
+  width:1280px;height:800px;overflow:hidden;
+  background:var(--bg);
+  font-family:'Inter',system-ui,sans-serif;color:var(--text);
+  display:flex;flex-direction:column;
+}
+body::before{
+  content:'';position:fixed;inset:0;z-index:0;
+  background:url("data:image/svg+xml,%3Csvg width='200' height='200' xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='23' cy='45' r='.8' fill='%23fff'/%3E%3Ccircle cx='98' cy='12' r='.5' fill='%23fff' opacity='.7'/%3E%3Ccircle cx='167' cy='78' r='1' fill='%23fff'/%3E%3Ccircle cx='45' cy='134' r='.6' fill='%23fff' opacity='.5'/%3E%3Ccircle cx='134' cy='156' r='.7' fill='%23fff'/%3E%3Ccircle cx='78' cy='189' r='.4' fill='%23fff' opacity='.6'/%3E%3C/svg%3E");
+  background-size:200px 200px;animation:drift 60s linear infinite;opacity:.03;pointer-events:none
+}
+@keyframes drift{0%{background-position:0 0}100%{background-position:200px 200px}}
+
+/* ── Header ── */
+.header{
+  display:flex;align-items:center;padding:18px 40px 14px;gap:16px;z-index:1;flex-shrink:0;
+  background:linear-gradient(180deg,rgba(10,8,20,.98) 0%,rgba(13,13,20,.9) 100%);
+  border-bottom:1px solid rgba(255,255,255,.04);
+}
+.avatar{width:56px;height:56px;border-radius:50%;border:2px solid var(--accent);
+  box-shadow:0 0 16px rgba(231,76,60,.25);object-fit:cover;flex-shrink:0}
+.title-block h1{
+  font-size:22px;font-weight:900;letter-spacing:3px;
+  background:linear-gradient(135deg,#fff 0%,var(--accent) 50%,#ffd700 100%);
+  background-size:200% 200%;-webkit-background-clip:text;-webkit-text-fill-color:transparent;
+  animation:titleShift 8s ease-in-out infinite
+}
+@keyframes titleShift{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+.title-block .sub{font-size:9px;color:#555;letter-spacing:2.5px;margin-top:2px;text-transform:uppercase}
+.stats-row{margin-left:auto;display:flex;gap:10px;align-items:center}
+.stat{
+  background:linear-gradient(145deg,rgba(255,255,255,.04),rgba(255,255,255,.01));
+  border:1px solid rgba(255,255,255,.06);border-radius:10px;padding:8px 16px;
+  text-align:center;min-width:88px;
+}
+.stat-val{font-size:22px;font-weight:900;color:#ffd700;line-height:1.1}
+.stat-lbl{font-size:8px;color:#445;text-transform:uppercase;letter-spacing:1.5px;margin-top:2px}
+.live-dot{width:6px;height:6px;border-radius:50%;background:#2ecc71;box-shadow:0 0 6px #2ecc71;animation:pulse 2s ease-in-out infinite;flex-shrink:0}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+
+/* ── Rarity legend ── */
+.legend{
+  display:flex;align-items:center;gap:14px;padding:7px 40px;
+  border-bottom:1px solid rgba(255,255,255,.03);flex-shrink:0;z-index:1;
+}
+.legend-item{display:flex;align-items:center;gap:5px;font-size:9px;font-weight:700;color:#445;letter-spacing:.5px}
+.legend-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+
+/* ── Hero row (top 3) ── */
+.hero-row{display:flex;gap:8px;padding:10px 40px 8px;z-index:1;flex-shrink:0}
+.hero-card{
+  flex:1;position:relative;border-radius:10px;overflow:hidden;
+  border:1px solid rgba(255,255,255,.06);
+  background:var(--card);min-height:170px;
+}
+.hero-card.zero-view{box-shadow:0 0 20px rgba(255,215,0,.12);border-color:rgba(255,215,0,.2)}
+.hero-thumb{width:100%;height:108px;object-fit:cover;display:block;opacity:.55}
+.hero-no-thumb{
+  width:100%;height:108px;display:flex;align-items:center;justify-content:center;
+  background:linear-gradient(135deg,#0a0a14,#161625);
+}
+.hero-no-thumb-icon{font-size:24px;opacity:.15}
+.hero-over{
+  position:absolute;inset:0;padding:8px 10px;
+  display:flex;flex-direction:column;justify-content:flex-end;
+  background:linear-gradient(0deg,rgba(0,0,0,.97) 30%,rgba(0,0,0,.3) 70%,transparent 100%);
+}
+.hero-rank{
+  position:absolute;top:8px;left:10px;
+  font-size:18px;font-weight:900;
+  text-shadow:0 2px 8px rgba(0,0,0,.9);
+}
+.hero-source{position:absolute;top:8px;right:10px}
+.hero-rarity{
+  font-size:7.5px;font-weight:900;letter-spacing:1px;
+  padding:2px 8px;border-radius:8px;border:1px solid;
+  display:inline-block;margin-bottom:3px;text-transform:uppercase;
+}
+.hero-date{font-size:16px;font-weight:900;line-height:1.1;margin-bottom:1px}
+.hero-title{font-size:9.5px;color:#999;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:3px}
+.hero-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.hero-finder{font-size:10px;font-weight:900;color:#fff}
+.hero-views{font-size:9px;font-weight:700}
+.hero-chan{font-size:8.5px;color:#555;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.zero-star{font-size:8px;background:#ffd700;color:#000;font-weight:900;padding:1px 5px;border-radius:6px;letter-spacing:.5px}
+
+/* ── Table section ── */
+.table-section{flex:1;overflow:hidden;padding:0 40px 6px;z-index:1;display:flex;flex-direction:column}
+table{width:100%;border-collapse:separate;border-spacing:0 2px;font-size:11.5px}
+th{
+  text-align:left;font-size:8px;color:#333;text-transform:uppercase;
+  letter-spacing:2px;padding:3px 10px 5px;font-weight:700
+}
+th:last-child,th.num{text-align:right}
+.find-row td{padding:6px 10px;vertical-align:middle}
+.find-row td:first-child{border-radius:6px 0 0 6px}
+.find-row td:last-child{border-radius:0 6px 6px 0}
+.find-row.zero-view td{background:rgba(255,215,0,.035);border-top:1px solid rgba(255,215,0,.08);border-bottom:1px solid rgba(255,215,0,.08)}
+.find-row.zero-view td:first-child{border-left:1px solid rgba(255,215,0,.08)}
+.find-row.zero-view td:last-child{border-right:1px solid rgba(255,215,0,.08)}
+.find-row.has-views td{background:rgba(255,255,255,.018)}
+.rank-cell{font-weight:900;font-size:13px;min-width:22px;text-align:center}
+.mini-thumb{width:48px;height:27px;border-radius:3px;object-fit:cover;background:#0a0a14;vertical-align:middle;display:block}
+.mini-thumb-blank{width:48px;height:27px;border-radius:3px;background:#0d0d14;display:flex;align-items:center;justify-content:center;font-size:9px;color:#222}
+.date-cell{font-weight:900;font-size:12px;min-width:76px}
+.title-cell{color:#aaa;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px}
+.chan-cell{color:#444;font-size:9.5px;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.finder-cell{font-weight:700;color:#ddd;font-size:10.5px;min-width:90px;white-space:nowrap}
+.views-cell{font-weight:700;font-size:11px;text-align:right;white-space:nowrap}
+.views-cell.zero{color:#ffd700;text-shadow:0 0 5px rgba(255,215,0,.3)}
+.rarity-badge{
+  font-size:7px;font-weight:900;letter-spacing:.8px;padding:2px 8px;
+  border-radius:14px;text-transform:uppercase;white-space:nowrap;display:inline-block;
+}
+.src-badge{
+  font-size:7px;font-weight:900;letter-spacing:.5px;padding:1px 5px;
+  border-radius:5px;white-space:nowrap;display:inline-block;
+}
+.src-discord{background:rgba(88,101,242,.2);color:#818cf8;border:1px solid rgba(88,101,242,.3)}
+.src-github{background:rgba(255,255,255,.07);color:#888;border:1px solid rgba(255,255,255,.1)}
+.src-sonder{background:rgba(231,76,60,.15);color:#e74c3c;border:1px solid rgba(231,76,60,.25)}
+.cat-badge{
+  font-size:6.5px;font-weight:700;padding:1px 5px;border-radius:4px;
+  background:rgba(255,255,255,.04);color:#444;border:1px solid rgba(255,255,255,.06);
+  white-space:nowrap;display:inline-block;
+}
+
+/* ── Footer ── */
+.footer{
+  display:flex;justify-content:space-between;align-items:center;
+  padding:6px 40px 12px;z-index:1;flex-shrink:0;
+  background:linear-gradient(0deg,rgba(10,8,20,.98),transparent);
+}
+.footer-left{font-size:9px;color:#333}
+.footer-brand{font-size:9px;color:#282838;letter-spacing:.5px}
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<div class="header">
+  <img class="avatar"
+    src="https://yt3.googleusercontent.com/ytc/AIdro_lgUZyOAlroBVjTTS0ERdTxzQ8m_JwBKaUleQYtZAJjtA=s200-c-k-c0x00ffffff-no-rj"
+    alt="KVN AUST" onerror="this.style.display='none'">
+  <div class="title-block">
+    <h1>YOUTUBE'S RECYCLE BIN</h1>
+    <div class="sub">KVN AUST · Community Leaderboard</div>
+  </div>
+  <div class="stats-row">
+    <div class="stat"><div class="stat-val" id="st-total">—</div><div class="stat-lbl">Total Finds</div></div>
+    <div class="stat"><div class="stat-val" id="st-zero">—</div><div class="stat-lbl">Zero Views</div></div>
+    <div class="stat"><div class="stat-val" id="st-finders">—</div><div class="stat-lbl">Finders</div></div>
+    <div class="stat"><div class="stat-val" id="st-oldest" style="font-size:15px">—</div><div class="stat-lbl">Oldest Find</div></div>
+    <div class="live-dot" title="Live"></div>
+  </div>
+</div>
+
+<!-- Rarity legend -->
+<div class="legend" id="legend"></div>
+
+<!-- Hero top 3 -->
+<div class="hero-row" id="heroRow"></div>
+
+<!-- Table: 4–12 -->
+<div class="table-section">
+<table>
+  <thead><tr>
+    <th style="width:28px">#</th>
+    <th style="width:54px"></th>
+    <th>Date Posted</th>
+    <th>Title / Lead</th>
+    <th>Channel</th>
+    <th>Found By</th>
+    <th>Source</th>
+    <th style="text-align:right">Views</th>
+    <th style="text-align:right">Rarity</th>
+  </tr></thead>
+  <tbody id="tbody"></tbody>
+</table>
+</div>
+
+<!-- Footer -->
+<div class="footer">
+  <span class="footer-left" id="footer-ts"></span>
+  <span class="footer-brand">falcontechnix.com/KVN_AUST · Powered by FalconTechnix</span>
+</div>
+
+<script>
+const MEDALS = ['🥇','🥈','🥉'];
+const RARITY_FALLBACK = {
+  LEGENDARY:'#ffd700','SUPER RARE':'#e74c3c','VERY RARE':'#e67e22',RARE:'#2ecc71',COMMON:'#3498db'
+};
+const RARITY_ORDER = ['LEGENDARY','SUPER RARE','VERY RARE','RARE','COMMON'];
+
+function log(m){try{if(typeof Android!=='undefined')Android.pluginLog(m)}catch{}}
+function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+
+const TPFX='kvnT_';
+function getLocalThumb(vid){try{return localStorage.getItem(TPFX+vid)||null}catch{return null}}
+function setLocalThumb(vid,url){try{localStorage.setItem(TPFX+vid,url)}catch{}}
+
+function thumbUrl(f){
+  if(f.thumbnail_data_url) return f.thumbnail_data_url;
+  if(f.video_id){const c=getLocalThumb(f.video_id);if(c) return c;}
+  if(f.thumbnail_url) return f.thumbnail_url;
+  if(f.video_id) return `https://img.youtube.com/vi/${f.video_id}/mqdefault.jpg`;
+  return null;
+}
+
+function startThumbCache(){
+  document.querySelectorAll('img[data-vid]').forEach(img=>{
+    const vid=img.dataset.vid;
+    if(!vid||getLocalThumb(vid)||img.src.startsWith('data:')) return;
+    function tryCache(){
+      if(!img.complete||!img.naturalWidth) return;
+      try{
+        const c=document.createElement('canvas');
+        c.width=img.naturalWidth;c.height=img.naturalHeight;
+        c.getContext('2d').drawImage(img,0,0);
+        const d=c.toDataURL('image/jpeg',0.85);
+        if(d&&d.length>512) setLocalThumb(vid,d);
+      }catch{}
+    }
+    if(img.complete) tryCache(); else img.addEventListener('load',tryCache,{once:true});
+  });
+}
+
+function srcBadge(src){
+  if(!src) return '';
+  if(src==='discord')   return '<span class="src-badge src-discord">D</span>';
+  if(src==='sonder')    return '<span class="src-badge src-sonder">S</span>';
+  return '<span class="src-badge src-github">GH</span>';
+}
+
+function catBadge(cat){
+  if(!cat) return '';
+  const label = cat.replace('camera-','').replace('generic-','').replace('phone-','').replace('webcam-','').replace('file-','').replace('time-','');
+  return `<span class="cat-badge">${esc(label)}</span>`;
+}
+
+function heroCard(f, rank, rarityColors){
+  const color = rarityColors[f.rarity] || RARITY_FALLBACK[f.rarity] || '#556';
+  const thumb = thumbUrl(f);
+  const isZero = (f.views_when_found===0||f.views_when_found==='0');
+  const medal = rank <= 3 ? MEDALS[rank-1] : rank;
+  const dateStr = f.date_posted || '—';
+  const title = f.video_title || f.lead || '';
+
+  const thumbHtml = thumb
+    ? `<img class="hero-thumb" src="${esc(thumb)}" alt="" data-vid="${esc(f.video_id||'')}" crossorigin="anonymous" onerror="this.parentNode.innerHTML='<div class=\\"hero-no-thumb\\"><span class=\\"hero-no-thumb-icon\\">▶</span></div>'">`
+    : `<div class="hero-no-thumb"><span class="hero-no-thumb-icon">▶</span></div>`;
+
+  const viewsColor = isZero ? '#ffd700' : '#888';
+  const viewsTxt = isZero
+    ? '<span class="zero-star">★ ZERO VIEWS</span>'
+    : `<span style="color:#777;font-size:9px">${f.views_when_found??'?'} views</span>`;
+
+  return `<div class="hero-card${isZero?' zero-view':''}" style="border-color:${color}20">
+    ${thumbHtml}
+    <div class="hero-over">
+      <span class="hero-rank" style="color:${color}">${medal}</span>
+      <div class="hero-source">${srcBadge(f.source)}</div>
+      <span class="hero-rarity" style="color:${color};border-color:${color}40">${esc(f.rarity||'')}</span>
+      <div class="hero-date" style="color:${color}">${esc(dateStr)}</div>
+      ${title?`<div class="hero-title" title="${esc(title)}">${esc(title)}</div>`:''}
+      <div class="hero-meta">
+        <span class="hero-finder">${esc(f.found_by||'?')}</span>
+        ${viewsTxt}
+        ${f.lead_category?catBadge(f.lead_category):''}
+      </div>
+      ${f.channel_name?`<div class="hero-chan">${esc(f.channel_name)}${f.channel_videos?` · ${f.channel_videos} vid${f.channel_videos!==1?'s':''}`:''}</div>`:''}
+    </div>
+  </div>`;
+}
+
+function tableRow(f, rank, rarityColors){
+  const color = rarityColors[f.rarity] || RARITY_FALLBACK[f.rarity] || '#556';
+  const isZero = (f.views_when_found===0||f.views_when_found==='0');
+  const thumb = thumbUrl(f);
+  const title = f.video_title || f.lead || '';
+  const dateStr = f.date_posted || '—';
+
+  const thumbHtml = thumb
+    ? `<img class="mini-thumb" src="${esc(thumb)}" alt="" data-vid="${esc(f.video_id||'')}" crossorigin="anonymous" loading="lazy" onerror="this.style.visibility='hidden'">`
+    : `<div class="mini-thumb-blank">▶</div>`;
+
+  const viewsHtml = `<span class="views-cell${isZero?' zero':''}">${isZero?'★ 0':((f.views_when_found??'?'))}</span>`;
+
+  return `<tr class="find-row${isZero?' zero-view':' has-views'}">
+    <td><span class="rank-cell" style="color:${color}">${rank<=3?MEDALS[rank-1]:rank}</span></td>
+    <td>${thumbHtml}</td>
+    <td><span class="date-cell" style="color:${color}">${esc(dateStr)}</span></td>
+    <td><span class="title-cell" title="${esc(title)}">${esc(title.substring(0,38)||'—')}</span></td>
+    <td><span class="chan-cell" title="${esc(f.channel_name||'')}">${esc(f.channel_name||'')}</span></td>
+    <td><span class="finder-cell">${esc(f.found_by||'?')}</span></td>
+    <td>${srcBadge(f.source)} ${f.lead_category?catBadge(f.lead_category):''}</td>
+    <td style="text-align:right">${viewsHtml}</td>
+    <td style="text-align:right"><span class="rarity-badge" style="background:${color}18;color:${color};border:1px solid ${color}30">${esc(f.rarity||'')}</span></td>
+  </tr>`;
+}
+
+function render(){
+  const data = window.pluginData || {};
+  const finds = data.finds || [];
+  if(!finds.length){log('no finds');return;}
+
+  const rarityColors = Object.assign({}, RARITY_FALLBACK, data.rarity_colors || {});
+  const total = data.total || finds.length;
+  const oldest = data.oldest_post_date || '—';
+  const newest = data.newest_post_date || '—';
+  const zeroCount = finds.filter(f=>f.views_when_found===0||f.views_when_found==='0').length;
+  const finders = [...new Set(finds.map(f=>f.found_by).filter(Boolean))].length;
+
+  // Stats
+  document.getElementById('st-total').textContent = total;
+  document.getElementById('st-zero').textContent = zeroCount;
+  document.getElementById('st-finders').textContent = finders;
+  document.getElementById('st-oldest').textContent = oldest;
+
+  // Legend — only show rarities present in this data set, in canonical order
+  const presentRarities = RARITY_ORDER.filter(r => finds.some(f=>f.rarity===r));
+  const RARITY_LABELS = {LEGENDARY:'LEGENDARY (≤2005)','SUPER RARE':'SUPER RARE (2006)','VERY RARE':'VERY RARE (2007-08)',RARE:'RARE (2009-12)',COMMON:'COMMON (2013+)'};
+  document.getElementById('legend').innerHTML = presentRarities.map(r =>
+    `<span class="legend-item"><span class="legend-dot" style="background:${rarityColors[r]};box-shadow:0 0 5px ${rarityColors[r]}"></span>${RARITY_LABELS[r]||r}</span>`
+  ).join('') + `<span style="margin-left:auto;font-size:8px;color:#333">${newest} · ${total} total</span>`;
+
+  // Hero row: top 3
+  const heroFinds = finds.slice(0, 3);
+  document.getElementById('heroRow').innerHTML = heroFinds.map((f,i) => heroCard(f, i+1, rarityColors)).join('');
+
+  // Table: 4–12 (up to 9 rows)
+  const tableFinds = finds.slice(3, 12);
+  document.getElementById('tbody').innerHTML = tableFinds.map((f,i) => tableRow(f, i+4, rarityColors)).join('');
+
+  // Piggyback on already-loading imgs to populate localStorage cache for next show
+  startThumbCache();
+
+  // Footer
+  document.getElementById('footer-ts').textContent =
+    `${total} finds · Updated ${new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}`;
+
+  log('KVN AUST rendered: ' + finds.length + ' finds');
+  try{if(typeof Android!=='undefined')Android.pluginReady()}catch{}
+}
+
+if(window.pluginData){render()}
+else{
+  let attempts=0;
+  const poll=setInterval(()=>{
+    attempts++;
+    if(window.pluginData){clearInterval(poll);render()}
+    else if(attempts>20){
+      clearInterval(poll);
+      log('KVN AUST: no data after 10s');
+      try{if(typeof Android!=='undefined')Android.pluginReady()}catch{}
+    }
+  },500);
+}
+</script>
+</body>
+</html>

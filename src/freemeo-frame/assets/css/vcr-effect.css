@@ -1,0 +1,92 @@
+/* vcr-effect.css — VCR tracking/noise/REC effect */
+/* ES5/Chrome 30 compatible — use -webkit- prefixes */
+
+/* Tracking line band that scrolls down the screen */
+@-webkit-keyframes vcr-tracking {
+    0% { top: -10%; }
+    100% { top: 110%; }
+}
+@keyframes vcr-tracking {
+    0% { top: -10%; }
+    100% { top: 110%; }
+}
+
+/* Blinking REC dot */
+@-webkit-keyframes vcr-blink {
+    0%, 49% { opacity: 1; }
+    50%, 100% { opacity: 0; }
+}
+@keyframes vcr-blink {
+    0%, 49% { opacity: 1; }
+    50%, 100% { opacity: 0; }
+}
+
+/* Static noise flicker */
+@-webkit-keyframes vcr-noise {
+    0% { opacity: 0.03; }
+    50% { opacity: 0.06; }
+    100% { opacity: 0.03; }
+}
+@keyframes vcr-noise {
+    0% { opacity: 0.03; }
+    50% { opacity: 0.06; }
+    100% { opacity: 0.03; }
+}
+
+/* Chromatic aberration via text-shadow on the container */
+#divTwc.vcr-on {
+    text-shadow: 1px 0 rgba(255,0,0,0.12), -1px 0 rgba(0,200,255,0.12);
+}
+
+/* Tracking band overlay */
+#divTwc.vcr-on .vcr-tracking {
+    position: fixed;
+    left: 0;
+    right: 0;
+    height: 6%;
+    background: linear-gradient(180deg,
+        transparent 0%, rgba(255,255,255,0.06) 30%,
+        rgba(255,255,255,0.10) 50%, rgba(255,255,255,0.06) 70%,
+        transparent 100%);
+    pointer-events: none;
+    z-index: 9991;
+    -webkit-animation: vcr-tracking 8s linear infinite;
+    animation: vcr-tracking 8s linear infinite;
+}
+
+/* Static noise overlay */
+#divTwc.vcr-on .vcr-static {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.5'/%3E%3C/svg%3E");
+    background-size: 150px 150px;
+    pointer-events: none;
+    z-index: 9988;
+    opacity: 0.04;
+    -webkit-animation: vcr-noise 0.3s steps(3) infinite;
+    animation: vcr-noise 0.3s steps(3) infinite;
+}
+
+/* REC timestamp overlay */
+#divTwc.vcr-on .vcr-rec {
+    position: fixed;
+    bottom: 12px;
+    right: 14px;
+    z-index: 9992;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 14px;
+    color: #fff;
+    pointer-events: none;
+    text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+    letter-spacing: 1px;
+}
+
+#divTwc.vcr-on .vcr-rec .vcr-dot {
+    color: #f00;
+    margin-right: 4px;
+    -webkit-animation: vcr-blink 1s steps(1) infinite;
+    animation: vcr-blink 1s steps(1) infinite;
+}
