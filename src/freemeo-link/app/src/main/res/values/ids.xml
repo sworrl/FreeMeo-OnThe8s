@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="cell_image" type="id" />
+    <item name="cell_check" type="id" />
+    <item name="cell_badge" type="id" />
+</resources>

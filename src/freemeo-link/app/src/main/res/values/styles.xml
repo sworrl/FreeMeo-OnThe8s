@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.FreemeoLink" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:statusBarColor">#08111D</item>
+        <item name="android:navigationBarColor">#08111D</item>
+        <item name="colorPrimary">#E8C14E</item>
+        <item name="colorPrimaryVariant">#B18E23</item>
+        <item name="colorOnPrimary">#08111D</item>
+        <item name="colorSecondary">#7EB2E5</item>
+        <item name="colorOnSecondary">#08111D</item>
+        <item name="android:colorBackground">#08111D</item>
+        <item name="android:windowBackground">#08111D</item>
+        <item name="colorSurface">#101C2B</item>
+        <item name="colorOnSurface">#FFFFFF</item>
+    </style>
+    <style name="Theme.FreemeoLink.Splash" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowBackground">#000000</item>
+    </style>
+</resources>

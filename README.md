@@ -2,10 +2,10 @@
   <img src="images/WEATHER_onthe_8s_logo_BRANDED.webp" alt="On the 8's Logo" width="480">
 </p>
 
-<h1 align="center">On the 8's &mdash; Weather On The 8's</h1>
+<h1 align="center">FreeMeo: OnThe8s</h1>
 
 <p align="center">
-  <em>A retro Weather Channel experience for Android, built on the WeatherStar-inspired platform</em>
+  <em>Weather kiosk, photo frame, and phone companion for Frameo Android devices</em>
 </p>
 
 <p align="center">
@@ -150,6 +150,11 @@ The primary target hardware is the 7-inch Frameo digital photo frame -- a $40 de
 - **Google Photos integration** -- connects via OAuth device code flow with QR code pairing
 - **Ken Burns effect** -- slow pan and zoom during photo slideshow transitions
 - **Photo slideshow mode** -- displays your photos as a screensaver between weather cycles
+- **FreeMeo Link companion** -- send photos from your phone with live transfer progress (see below)
+
+### Companion App: FreeMeo Link
+
+[**FreeMeo Link**](https://github.com/sworrl/freemeo-link) is the optional Android phone app for On the 8's. It sends photos to the frame over your LAN (or the Falcon relay when you're away), pairs securely with device-bound keys, shows a live per-photo/per-byte transfer progress bar, and gives you remote control of the slideshow. On the 8's runs fine without it, FreeMeo Link just makes sending photos and driving the frame from your phone effortless.
 
 ### Kiosk & Display
 
@@ -234,34 +239,23 @@ The primary target hardware is the 7-inch Frameo digital photo frame -- a $40 de
 ### Source Files
 
 ```
-src/retroweather/app/src/main/java/com/weatherstartv/
-  MainActivity.kt              Main activity, WebView kiosk shell, touch handling
-  BootReceiver.kt              Auto-start on device boot
-  KioskWebViewClient.kt        WebView configuration and JavaScript bridge
-  LocationBridge.kt            GPS + IP geolocation with fallback chain
-  GoogleWeatherService.kt      Google Weather API client
-  MusicApiService.kt           FalconTechnix music streaming client
-  VocalLocalService.kt         Voice clip caching, concatenation, and playback
-  GooglePhotosService.kt       Google Photos library access
-  GooglePhotosAuthService.kt   OAuth device code flow
-  GooglePhotosAuthDialog.kt    QR code display for photo authorization
-  PhotoFrameController.kt      Photo slideshow scheduling and display
-  PhotoSlideshowView.kt        Photo rendering with Ken Burns transitions
-  SettingsDialog.kt            Settings overlay UI (native Android dialog)
-  SecurePrefs.kt               Encrypted preferences (Tink AES-256-GCM)
-  LauncherHelper.kt            Launcher/app dual mode management
+src/onthe8s-native/app/src/main/java/com/onthe8s/
+  ui/MainActivity.kt              Main activity, kiosk shell, display and voice scheduling
+  ui/BootScreen.kt                Boot animation
+  ui/ClockOverlay.kt              Clock/weather overlay on photos
+  ui/OnThe8sTransition.kt         "Local on the 8's" transition card
+  engine/ScreenCycler.kt          Weather screen cycle and voice-hold pacing
+  engine/WeatherRenderer.kt       Canvas-based weather display renderer
+  voice/VocalLocalService.kt      Allen Jackson clip playback engine (session-gated)
+  voice/VoiceScript.kt            Screen-to-clip-key script builder
+  voice/NightMode.kt              Quiet hours schedule
+  api/HomeAssistantApi.kt         REST API on port 8088 (including /api/settings/get|set)
+  api/MusicService.kt             FalconTechnix music streaming client
+  api/SecurePrefs.kt              Encrypted preferences (Tink)
+  photos/PhotoSlideshowController.kt Photo slideshow and collage controller
+  weather/NWSClient.kt            NWS API client
 
-src/retroweather/app/src/main/assets/
-  customize.js                 Viewport scaling, branding, dynamic backgrounds
-  overlay.js                   CRT/VCR effects, boot screen, ticker
-  displays.js                  AQI, pollen, webcam, radar map screens
-  music.js                     Music ducking and playback coordination
-  settings.js                  Settings bridge (JS <-> Kotlin)
-  location.js                  Location detection bridge
-  voice/                       839+ Allen Jackson RVC voice clips (bundled subset)
-  On the 8's engine/                       WeatherStar-inspired engine (HTML/CSS/JS)
-  branding/                    Boot logos and TWC branding assets
-  css/                         CRT effects, boot screen, forecast styles
+src/freemeo-link/                 FreeMeo Link v2.1.0 Android phone companion
 ```
 
 ### Tech Stack
@@ -316,7 +310,7 @@ On the 8's stands on the shoulders of several open source projects and community
 adb install onthe8s-v0.7.2.apk
 
 # 3. Set as default launcher (replaces Frameo home screen)
-adb shell cmd package set-home-activity com.onthe8s/com.weatherstartv.MainActivity
+adb shell cmd package set-home-activity com.onthe8s/com.onthe8s.ui.MainActivity
 ```
 
 ### Deploying to Frameo via WiFi
@@ -390,7 +384,7 @@ Long-press the screen (1.5 seconds) to open the settings overlay:
 ### Build
 
 ```bash
-cd src/retroweather
+cd src/onthe8s-native
 export JAVA_HOME=/path/to/jdk17
 ./gradlew assembleDebug
 ```
@@ -479,27 +473,22 @@ For the full voice API specification, see **[Voice API Spec](docs/VOICE_API_SPEC
 ## Project Structure
 
 ```
-frameo_mod/
+FreeMeo/
   README.md                    This file
   LICENSE                      GPL-3.0 license text
   CHANGELOG.md                 Version history
   API_DOCS.md                  API documentation
   src/
-    retroweather/              Android project root
-      app/
-        src/main/
-          java/com/weatherstartv/   Kotlin source files (15 classes)
-          assets/                   On the 8's engine engine + JS overlays + voice clips
-          res/                      Android resources (layouts, drawables, values)
-        build.gradle                App-level build config
-      build.gradle                  Project-level build config
-      gradlew                       Gradle wrapper
-      build.sh                      Release build script
-      setup-signing-secrets.sh      Signing keystore configuration
-      screenshots/                  Play Store screenshots
-      store/                        Store listing assets
-      tests/                        Unit tests
-  apk/                         Pre-built APK releases
+    onthe8s-native/            Frame app (Kotlin + Canvas, applicationId com.onthe8s)
+      app/src/main/
+        java/com/onthe8s/      Kotlin source files
+        assets/                Fonts, icons, branding, and bundled voice clips
+        res/                   Android resources (layouts, drawables, values)
+      app/build.gradle         App-level build config
+      build.gradle             Project-level build config
+      gradlew                  Gradle wrapper
+      deploy_frame.sh          Build, v1+v2 sign, and deploy script
+    freemeo-link/              FreeMeo Link v2.1.0 Android phone companion
   docs/
     JAILBREAK_GUIDE.md         Frameo installation guide (5 methods)
     SERVER_SETUP_GUIDE.md      FalconTechnix server setup
@@ -508,20 +497,10 @@ frameo_mod/
   voice_clips/                 Voice generation pipeline
     generate_v4.py             Current Piper TTS clip generator
     rvc_convert.py             RVC voice conversion script
-    detect_voiceovers.py       Dirty track detection (music with baked-in voice)
     clip_manifest_v4.json      Full clip manifest (2,011 entries)
-    rvc_model/                 Allen Jackson RVC model files
-    raw/                       Raw Piper TTS output
-    converted/                 RVC-converted clips
-  music/                       Trammell Starks FLAC source files
+  jailbreak/                   Frameo root/launcher tools
   screenshots/                 App screenshots and captures
   images/                      Logos and branding assets
-  scripts/                     ADB automation scripts
-    01_connect.sh              Connect to frame via ADB
-    02_device_info.sh          Gather device information
-    03_disable_frameo.sh       Disable Frameo launcher
-    04_install_apps.sh         Install apps on frame
-    05_nav_helper.sh           Navigation key helper
 ```
 
 ---
@@ -712,7 +691,6 @@ Composer of the iconic "Music for Local Forecast" smooth jazz library -- three C
 - **Windy.com** -- weather visualization API, map overlays, and webcams ([windy.com](https://www.windy.com/))
 - **Google Tink** -- open-source cryptographic library ([github](https://github.com/tink-crypto/tink))
 - **ZXing** -- barcode/QR code library ([github](https://github.com/zxing/zxing))
-- **Anthropic / Claude** -- AI-assisted development partner throughout this project
 
 ---
 
