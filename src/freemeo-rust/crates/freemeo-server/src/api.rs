@@ -96,6 +96,7 @@ pub fn shared_routes(state: Arc<AppState>) -> Router {
         .route("/api/config", get(handle_config))
         .route("/api/time", get(handle_time))
         .route("/api/system/info", get(handle_system_info))
+        .route("/api/screenshot", get(handle_screenshot))
         .route("/api/settings/get", get(handle_settings_get))
         .route("/api/settings/set", post(handle_settings_set))
         .route("/api/location", get(handle_location_get))
@@ -408,7 +409,7 @@ async fn handle_system_install(State(s): State<Arc<AppState>>, body: Bytes) -> R
         let _ = Command::new("su")
             .args([
                 "-c",
-                "nohup sh -c 'sleep 1; pm install -r /data/local/tmp/ot8_ota.apk && am start -n com.onthe8s/com.weatherstartv.MainActivity; rm -f /data/local/tmp/ot8_ota.apk' >/data/local/tmp/ot8_ota.log 2>&1 </dev/null &",
+                "nohup sh -c 'sleep 1; pm install -r -d /data/local/tmp/ot8_ota.apk && am start -n com.onthe8s/com.weatherstartv.MainActivity; rm -f /data/local/tmp/ot8_ota.apk' >/data/local/tmp/ot8_ota.log 2>&1 </dev/null &",
             ])
             .spawn();
         return Json(json!({ "status": "ok", "message": "Install started" })).into_response();
@@ -454,6 +455,49 @@ async fn handle_system_info(State(s): State<Arc<AppState>>) -> Json<Value> {
         "photoCount": s.photos.count(),
         "pluginCount": s.plugins.list_ids().len(),
     }))
+}
+
+async fn handle_screenshot() -> Response {
+    #[cfg(target_os = "android")]
+    {
+        let res = tokio::task::spawn_blocking(|| {
+            std::process::Command::new("su")
+                .args(["-c", "screencap -p"])
+                .output()
+        })
+        .await;
+        match res {
+            Ok(Ok(out)) if out.status.success() && !out.stdout.is_empty() => {
+                ([(header::CONTENT_TYPE, "image/png")], out.stdout).into_response()
+            }
+            Ok(Ok(out)) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "status": "error",
+                    "message": String::from_utf8_lossy(&out.stderr).trim().to_string()
+                })),
+            )
+                .into_response(),
+            Ok(Err(e)) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "status": "error", "message": e.to_string() })),
+            )
+                .into_response(),
+            Err(e) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "status": "error", "message": e.to_string() })),
+            )
+                .into_response(),
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        (
+            StatusCode::NOT_IMPLEMENTED,
+            Json(json!({ "status": "error", "message": "screenshot is Android-only" })),
+        )
+            .into_response()
+    }
 }
 
 async fn handle_settings_get(State(s): State<Arc<AppState>>) -> Json<Value> {
@@ -1031,6 +1075,12 @@ async fn serve_onthe8s_index(s: &AppState) -> Response {
     let mut html = raw.replace(APPASSETS_PREFIX, "/assets/");
     let head_inject = concat!(
         r#"<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000;}</style>"#,
+        r#"<link rel="stylesheet" type="text/css" href="/assets/css/logo.css">"#,
+        r#"<link rel="stylesheet" type="text/css" href="/assets/css/extended-forecast.css">"#,
+        r#"<link rel="stylesheet" type="text/css" href="/assets/css/map-icons.css">"#,
+        r#"<link rel="stylesheet" type="text/css" href="/assets/css/travel-forecast.css">"#,
+        r#"<link rel="stylesheet" type="text/css" href="/assets/css/crt-effect.css">"#,
+        r#"<link rel="stylesheet" type="text/css" href="/assets/css/vcr-effect.css">"#,
         r#"<script src="/api/android-bridge.js"></script>"#,
     );
     if let Some(pos) = html.find("<head>") {

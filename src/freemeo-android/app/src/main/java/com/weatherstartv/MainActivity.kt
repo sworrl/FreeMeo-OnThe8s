@@ -51,6 +51,10 @@ class MainActivity : AppCompatActivity() {
         ws.javaScriptEnabled = true
         ws.domStorageEnabled = true
         ws.mediaPlaybackRequiresUserGesture = false
+        ws.loadWithOverviewMode = true
+        ws.useWideViewPort = true
+        ws.allowFileAccess = true
+        ws.allowContentAccess = true
         ws.cacheMode = WebSettings.LOAD_DEFAULT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             ws.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
@@ -71,14 +75,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         Thread {
-            val assetsDir = AssetExtractor.ensureExtracted(this, 960)
+            val versionCode = 961
+            val assetsDir = AssetExtractor.ensureUiAssetsExtracted(this, versionCode)
             val dataDir = File(filesDir, "rust_data").apply { mkdirs() }
-            val legacyPhotos = File("/sdcard/onthe8s_photos")
-            val photosDir = if (legacyPhotos.isDirectory) {
-                legacyPhotos
-            } else {
-                File(getExternalFilesDir(null) ?: filesDir, "photos").apply { mkdirs() }
-            }
+            migrateLegacyPluginHistory(dataDir)
+
+            val photosDir = resolvePhotosDir()
 
             RustCore.nativeStart(
                 assetsDir.absolutePath,
@@ -89,11 +91,51 @@ class MainActivity : AppCompatActivity() {
                 8089,
             )
 
-            waitForDisplayServer(attempts = 30)
+            // Extract 2,755 voice MP3s in background so kiosk boot stays fast on RK312x.
+            Thread {
+                AssetExtractor.ensureVoiceAssetsExtracted(this, versionCode)
+            }.start()
+
+            waitForDisplayServer(attempts = 40)
             mainHandler.post {
                 webView.loadUrl("http://127.0.0.1:8089/")
             }
         }.start()
+    }
+
+    private fun resolvePhotosDir(): File {
+        val candidates = arrayOf(
+            File("/sdcard/onthe8s_photos"),
+            File("/storage/emulated/0/onthe8s_photos"),
+        )
+        for (dir in candidates) {
+            if (dir.isDirectory && dir.canRead()) {
+                return dir
+            }
+        }
+        return File(getExternalFilesDir(null) ?: filesDir, "photos").apply { mkdirs() }
+    }
+
+    private fun migrateLegacyPluginHistory(dataDir: File) {
+        val dst = File(dataDir, "plugins/youtube-channel/history.json")
+        if (dst.exists()) {
+            return
+        }
+        val legacyCandidates = arrayOf(
+            File("/storage/emulated/0/Android/data/com.onthe8s/files/plugins/youtube-channel/history.json"),
+            File(getExternalFilesDir(null) ?: filesDir, "plugins/youtube-channel/history.json"),
+        )
+        for (src in legacyCandidates) {
+            if (src.isFile && src.canRead()) {
+                try {
+                    dst.parentFile?.mkdirs()
+                    src.copyTo(dst, overwrite = false)
+                    return
+                } catch (_: Exception) {
+                    // Best-effort migration.
+                }
+            }
+        }
     }
 
     private fun waitForDisplayServer(attempts: Int) {
@@ -111,7 +153,7 @@ class MainActivity : AppCompatActivity() {
                 // Server still binding.
             }
             try {
-                Thread.sleep(200L)
+                Thread.sleep(250L)
             } catch (_: InterruptedException) {
                 return
             }

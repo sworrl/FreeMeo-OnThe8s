@@ -1330,10 +1330,15 @@
             var url = '/api/photos/file?name=' + encodeURIComponent(st.current);
             photoBg.src = url;
             photoFg.src = url;
+            var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
             var m = String(st.current).match(/(\d{4})[-_](\d{2})[-_](\d{2})/);
+            var pm = String(st.current).match(/^ph_(\d{13})_/);
             if (m) {
-              var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
               photoDateBadge.textContent = months[parseInt(m[2], 10) - 1] + ' ' + parseInt(m[3], 10) + ', ' + m[1];
+              photoDateBadge.style.display = 'block';
+            } else if (pm) {
+              var pd = new Date(parseInt(pm[1], 10));
+              photoDateBadge.textContent = months[pd.getMonth()] + ' ' + pd.getDate() + ', ' + pd.getFullYear();
               photoDateBadge.style.display = 'block';
             } else {
               photoDateBadge.style.display = 'none';

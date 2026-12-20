@@ -6,23 +6,52 @@ import java.util.ArrayDeque
 
 /**
  * Iterative (non-recursive) asset extractor matching Power of 10 bounds.
- * Copies `onthe8s/`, `plugins/`, and `voice_manifest_v4.json` into filesDir/assets
- * once per APK versionCode.
+ * Splits UI/JS/media extraction (synchronous, fast boot) from the 2,755 voice MP3s
+ * (background thread) so RK312x boots straight to the live display.
  */
 object AssetExtractor {
     private const val MAX_ENTRIES = 6000
     private const val BUFFER_BYTES = 16384
 
-    fun ensureExtracted(context: Context, versionCode: Int): File {
+    fun ensureUiAssetsExtracted(context: Context, versionCode: Int): File {
+        val roots = arrayOf(
+            "onthe8s",
+            "plugins",
+            "branding",
+            "css",
+            "fonts",
+            "sounds",
+            "location.js",
+            "music.js",
+            "settings.js",
+            "displays.js",
+            "overlay.js",
+            "weather-bridge.js",
+            "falcon-icon.png",
+            "voice_manifest_v4.json",
+            "eas_tone.mp3",
+        )
+        return extractRoots(context, roots, ".ui_version_$versionCode", versionCode)
+    }
+
+    fun ensureVoiceAssetsExtracted(context: Context, versionCode: Int): File {
+        return extractRoots(context, arrayOf("voice"), ".voice_version_$versionCode", versionCode)
+    }
+
+    private fun extractRoots(
+        context: Context,
+        roots: Array<String>,
+        markerName: String,
+        versionCode: Int,
+    ): File {
         val outRoot = File(context.filesDir, "assets")
-        val marker = File(outRoot, ".version_$versionCode")
+        val marker = File(outRoot, markerName)
         if (marker.exists()) {
             return outRoot
         }
         outRoot.mkdirs()
 
         val am = context.assets
-        val roots = arrayOf("onthe8s", "plugins", "voice", "voice_manifest_v4.json", "eas_tone.mp3")
         val queue = ArrayDeque<String>()
         for (r in roots) {
             queue.add(r)

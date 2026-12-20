@@ -1,0 +1,62 @@
+/* travel-forecast.css — Early-90s TWC WeatherStar 4000 Travel Forecast styling */
+/* Matches the luminous royal-cobalt blue gradient of backgrounds/2.png & TWC 1992-95 broadcasts */
+
+.weather-display .main.travel.main {
+    border-top: 2px solid #5676f0;
+    border-bottom: 2px solid #091042;
+    box-shadow:
+        inset 0 2px 6px rgba(120, 155, 255, 0.28),
+        inset 0 -3px 8px rgba(0, 0, 0, 0.55);
+}
+
+.weather-display .main.travel.main .column-headers {
+    background: linear-gradient(180deg, #1d1468 0%, #110b46 100%) !important;
+    height: 28px !important;
+    border-bottom: 2px solid #5676f0;
+}
+
+.weather-display .main.travel.main .column-headers div {
+    top: -8px !important;
+}
+
+.weather-display .main.travel.main .column-headers .temp.low {
+    left: 444px !important;
+    width: 62px !important;
+}
+
+.weather-display .main.travel.main .column-headers .temp.high {
+    left: 514px !important;
+    width: 68px !important;
+}
+
+.weather-display .main.travel.main .travel-lines {
+    background: repeating-linear-gradient(
+        180deg,
+        #101a70 0px,
+        #2438b2 84px,
+        #3c50d2 169px,
+        #2438b2 254px,
+        #101a70 338px
+    ) !important;
+}
+
+.weather-display .main.travel.main .travel-lines .travel-row .temp.low {
+    left: 448px !important;
+    width: 54px !important;
+}
+
+.weather-display .main.travel.main .travel-lines .travel-row .temp.high {
+    left: 518px !important;
+    width: 60px !important;
+}
+
+.weather-display .main.hourly.main .hourly-lines {
+    background: repeating-linear-gradient(
+        180deg,
+        #101a70 0px,
+        #2438b2 84px,
+        #3c50d2 169px,
+        #2438b2 254px,
+        #101a70 338px
+    ) !important;
+}
