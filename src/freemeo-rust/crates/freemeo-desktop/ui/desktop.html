@@ -1,0 +1,967 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FreeMeo: OnThe8s Desktop</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{
+  --bg:#080e1c;
+  --panel:#101b33;
+  --panel-alt:#0c1528;
+  --border:rgba(155,176,216,0.18);
+  --accent:#ffd54f;
+  --accent-dim:rgba(255,213,79,0.22);
+  --blue:#233d73;
+  --blue-hover:#2f5299;
+  --text:#eef3ff;
+  --muted:#8fa4cc;
+  --ok:#3ddc84;
+  --warn:#ffb74d;
+  --err:#ff6b6b;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--text);font-family:"Segoe UI",system-ui,-apple-system,sans-serif;font-size:13px;overflow:hidden}
+.app{display:flex;flex-direction:column;height:100vh}
+
+/* Top bar */
+.topbar{display:flex;align-items:center;gap:10px;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--border);flex-wrap:nowrap;min-height:52px}
+.brand{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.brand img{width:28px;height:28px;border-radius:6px}
+.brand-title{font-weight:700;font-size:14px;color:var(--accent);letter-spacing:0.3px;line-height:1.1}
+.brand-sub{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:1px}
+.conn-group{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+select,input,button{font-family:inherit;font-size:12px}
+select,input[type="text"],input[type="number"],input[type="password"]{background:var(--panel-alt);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 8px;outline:none}
+select:focus,input:focus{border-color:var(--accent)}
+button{background:var(--blue);color:var(--text);border:1px solid var(--accent-dim);border-radius:6px;padding:5px 10px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background 0.12s}
+button:hover{background:var(--blue-hover)}
+button:disabled{opacity:0.45;cursor:not-allowed}
+button.active{background:#1b4f8c;border-color:var(--accent);color:var(--accent)}
+button.danger{background:#5a2222;border-color:rgba(255,107,107,0.5)}
+button.danger:hover{background:#732b2b}
+button.ghost{background:transparent;border-color:var(--border)}
+.host-input{width:190px}
+.subnet-input{width:110px}
+.status-pill{display:flex;align-items:center;gap:7px;padding:5px 10px;border-radius:999px;background:var(--panel-alt);border:1px solid var(--border);font-size:11px;white-space:nowrap;flex-shrink:0}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--err)}
+.dot.ok{background:var(--ok)}
+.dot.warn{background:var(--warn)}
+
+/* Main workspace */
+.workspace{display:grid;grid-template-columns:minmax(540px,1.25fr) minmax(380px,0.95fr);gap:12px;padding:12px;flex:1;min-height:0;overflow:hidden}
+.pane{background:var(--panel);border:1px solid var(--border);border-radius:10px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.pane-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border);background:rgba(0,0,0,0.18);flex-wrap:wrap}
+.view-toggle{display:flex;gap:4px}
+.feed-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.monitor-wrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#03060c;padding:10px;position:relative;overflow:hidden}
+.monitor-frame{position:relative;width:100%;max-height:100%;aspect-ratio:16/10;background:#000;border:1px solid rgba(255,255,255,0.14);border-radius:6px;overflow:hidden;box-shadow:0 12px 32px rgba(0,0,0,0.55)}
+.monitor-frame img,.monitor-frame iframe{width:100%;height:100%;border:0;display:block;object-fit:contain;background:#000}
+.monitor-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(4,8,18,0.82);color:var(--muted);font-size:13px;padding:20px;text-align:center}
+.monitor-overlay.hidden{display:none}
+.monitor-meta{position:absolute;top:8px;right:8px;background:rgba(8,14,28,0.78);border:1px solid var(--border);border-radius:4px;padding:2px 7px;font-size:10px;color:#cde0ff;pointer-events:none}
+.quick-bar{display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px;border-top:1px solid var(--border);background:var(--panel-alt)}
+
+/* Right pane tabs */
+.tabs{display:flex;border-bottom:1px solid var(--border);background:rgba(0,0,0,0.2)}
+.tab{flex:1;padding:10px 8px;background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--muted);font-weight:600;cursor:pointer}
+.tab.active{color:var(--accent);border-bottom-color:var(--accent);background:rgba(255,213,79,0.06)}
+.tab-body{flex:1;min-height:0;overflow-y:auto;padding:12px;display:none}
+.tab-body.active{display:block}
+.card{background:var(--panel-alt);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:12px}
+.card h3{font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:var(--accent);margin-bottom:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.row:last-child{margin-bottom:0}
+label{display:block;font-size:11px;color:var(--muted);margin-bottom:3px;margin-top:8px}
+label:first-child{margin-top:0}
+.field-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.slider-row{display:flex;align-items:center;gap:10px}
+.slider-row input[type="range"]{flex:1;accent-color:var(--accent)}
+.slider-val{min-width:34px;text-align:right;font-variant-numeric:tabular-nums;color:var(--accent);font-weight:600}
+.muted{color:var(--muted);font-size:11px}
+
+/* Photos */
+.dropzone{border:1px dashed rgba(255,213,79,0.45);border-radius:8px;padding:14px;text-align:center;color:var(--muted);background:rgba(255,213,79,0.03);cursor:pointer;margin-bottom:10px}
+.dropzone.dragover{background:rgba(255,213,79,0.12);border-color:var(--accent);color:var(--text)}
+.photo-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.photo-tile{background:#060b16;border:1px solid var(--border);border-radius:6px;overflow:hidden;display:flex;flex-direction:column}
+.photo-tile img{width:100%;height:78px;object-fit:cover;display:block;background:#000}
+.photo-tile .pmeta{padding:5px;display:flex;align-items:center;justify-content:space-between;gap:4px}
+.photo-tile .pname{font-size:10px;color:#cde0ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.photo-tile button{padding:2px 6px;font-size:10px}
+
+/* Code / JSON */
+pre{background:#060b16;border:1px solid var(--border);border-radius:6px;padding:8px;font-family:Consolas,"Cascadia Mono",monospace;font-size:11px;color:#cde0ff;overflow:auto;max-height:220px;white-space:pre-wrap;word-break:break-word}
+.scan-list{display:flex;flex-direction:column;gap:5px;margin-top:6px}
+.scan-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;background:var(--panel-alt);border:1px solid var(--border);border-radius:6px;font-size:11px}
+
+/* Toast */
+#toast{position:fixed;bottom:14px;right:14px;padding:9px 14px;border-radius:6px;background:#193426;border:1px solid var(--ok);color:#fff;font-size:12px;display:none;z-index:100}
+#toast.err{background:#471d1d;border-color:var(--err)}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,0.68);display:none;align-items:center;justify-content:center;z-index:90}
+.modal.open{display:flex}
+.modal-box{width:460px;max-width:92vw;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <img src="/icon.png" alt="FreeMeo">
+      <div>
+        <div class="brand-title">FreeMeo: OnThe8s</div>
+        <div class="brand-sub">Desktop Controller</div>
+      </div>
+    </div>
+
+    <div class="conn-group">
+      <select id="saved-frames" title="Saved Frames"></select>
+      <input id="host-input" class="host-input" type="text" placeholder="10.3.70.255:8088">
+      <button id="btn-connect" onclick="connectHost()">Connect</button>
+      <button class="ghost" onclick="saveCurrentFrame()">Save</button>
+      <input id="subnet-input" class="subnet-input" type="text" value="10.3.70.0/24" title="LAN Subnet">
+      <button class="ghost" id="btn-scan" onclick="scanLan()">Scan LAN</button>
+    </div>
+
+    <div class="status-pill" id="status-pill">
+      <span class="dot" id="status-dot"></span>
+      <span id="status-text">Connecting...</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Monitor Pane -->
+    <section class="pane">
+      <div class="pane-header">
+        <div class="view-toggle">
+          <button id="btn-view-capture" onclick="setViewMode('capture')">LCD Capture</button>
+          <button id="btn-view-mirror" onclick="setViewMode('mirror')">60 FPS Mirror (:8089)</button>
+        </div>
+        <div class="feed-controls" id="capture-controls">
+          <select id="capture-rate" onchange="onCaptureRateChange()">
+            <option value="0">Paused</option>
+            <option value="2000">0.5 FPS</option>
+            <option value="1000" selected>1 FPS</option>
+            <option value="500">2 FPS</option>
+          </select>
+          <button class="ghost" onclick="captureOnce(true)">Snap Now</button>
+          <button class="ghost" onclick="saveSnapshot()">Save PNG</button>
+        </div>
+        <div class="feed-controls" id="mirror-controls" style="display:none">
+          <button class="ghost" onclick="reloadMirror()">Reload</button>
+          <button class="ghost" onclick="openMirrorExternal()">Open in Browser</button>
+        </div>
+      </div>
+
+      <div class="monitor-wrap">
+        <div class="monitor-frame">
+          <img id="capture-img" alt="Frame LCD">
+          <iframe id="mirror-iframe" style="display:none" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
+          <div class="monitor-overlay hidden" id="monitor-overlay"></div>
+          <div class="monitor-meta" id="monitor-meta">Idle</div>
+        </div>
+      </div>
+
+      <div class="quick-bar">
+        <button onclick="framePost('/api/mode/photos')">Photo + Clock</button>
+        <button onclick="framePost('/api/mode/weather')">Weather Broadcast</button>
+        <button onclick="framePost('/api/photos/next')">Next Photo</button>
+        <button class="ghost" onclick="framePost('/api/night/on')">Night On</button>
+        <button class="ghost" onclick="framePost('/api/night/off')">Night Off</button>
+        <button onclick="framePost('/api/voice/speak-weather')">Speak Weather</button>
+        <button class="danger" onclick="framePost('/api/voice/stop')">Stop Voice</button>
+        <button class="ghost" onclick="framePost('/api/music/play')">Music Play</button>
+        <button class="ghost" onclick="framePost('/api/music/pause')">Music Pause</button>
+        <button class="ghost" onclick="framePost('/api/music/next')">Next Track</button>
+      </div>
+    </section>
+
+    <!-- Right Control Pane -->
+    <section class="pane">
+      <div class="tabs">
+        <button class="tab active" data-tab="broadcast" onclick="switchTab('broadcast')">Broadcast &amp; Audio</button>
+        <button class="tab" data-tab="photos" onclick="switchTab('photos')">Photos</button>
+        <button class="tab" data-tab="settings" onclick="switchTab('settings')">Settings &amp; Plugins</button>
+        <button class="tab" data-tab="system" onclick="switchTab('system')">System &amp; OTA</button>
+      </div>
+
+      <!-- Broadcast & Audio -->
+      <div class="tab-body active" id="tab-broadcast">
+        <div class="card">
+          <h3>Display Levels</h3>
+          <label for="brightness-slider">Brightness (0 to 255)</label>
+          <div class="slider-row">
+            <input id="brightness-slider" type="range" min="0" max="255" value="200" oninput="brightnessVal.textContent=this.value" onchange="framePost('/api/brightness',{value:Number(this.value)})">
+            <span class="slider-val" id="brightness-val">200</span>
+          </div>
+          <label for="volume-slider">Volume (0 to 100)</label>
+          <div class="slider-row">
+            <input id="volume-slider" type="range" min="0" max="100" value="70" oninput="volumeVal.textContent=this.value" onchange="framePost('/api/volume',{value:Number(this.value)})">
+            <span class="slider-val" id="volume-val">70</span>
+          </div>
+          <div class="field-grid" style="margin-top:8px">
+            <div>
+              <label for="crt-select">CRT Scanlines</label>
+              <select id="crt-select" onchange="saveSetting('crt_enabled',this.value)" style="width:100%">
+                <option value="false">Off</option>
+                <option value="true">On</option>
+              </select>
+            </div>
+            <div>
+              <label for="era-select">Broadcast Era</label>
+              <select id="era-select" onchange="saveSetting('broadcast_era',this.value)" style="width:100%">
+                <option value="allen_jackson">Allen Jackson Era</option>
+                <option value="classic_ws4k">Classic WS4000+</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Allen Jackson Voice Deck</h3>
+          <div class="muted" id="voice-status-line" style="margin-bottom:8px">Checking voice library...</div>
+          <label for="speak-text">Custom Announcement</label>
+          <div class="row">
+            <input id="speak-text" type="text" placeholder="Now it is time for your Local on the 8s" style="flex:1">
+            <button onclick="speakCustom()">Speak</button>
+          </div>
+          <div class="row">
+            <button onclick="framePost('/api/voice/speak-weather')">Speak Current Weather</button>
+            <button class="ghost" onclick="framePost('/api/voice/rescan')">Rescan MP3s</button>
+            <button class="danger" onclick="framePost('/api/voice/stop')">Stop Voice</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Studio Bumpers</h3>
+          <div class="row">
+            <button onclick="framePost('/api/host/trigger',{id:'local_on_8s'})">Studio Intro</button>
+            <button onclick="framePost('/api/host/trigger',{id:'storm_watch'})">Weather Desk</button>
+            <button onclick="framePost('/api/host/trigger',{id:'space_and_optics'})">Space &amp; Optics</button>
+          </div>
+          <div class="muted" id="music-status-line" style="margin-top:8px">Music status: unknown</div>
+        </div>
+      </div>
+
+      <!-- Photos -->
+      <div class="tab-body" id="tab-photos">
+        <div class="card">
+          <h3>Photo Library</h3>
+          <div class="row" style="justify-content:space-between">
+            <div class="muted" id="photo-summary">0 photos loaded</div>
+            <div class="row" style="margin:0">
+              <button class="ghost" onclick="loadPhotos()">Refresh</button>
+              <button onclick="framePost('/api/photos/next')">Next Photo</button>
+            </div>
+          </div>
+          <div class="dropzone" id="photo-dropzone" onclick="document.getElementById('photo-picker').click()">
+            Drop images here or click to upload to frame
+            <input id="photo-picker" type="file" accept="image/*" multiple style="display:none" onchange="uploadPhotos(this.files)">
+          </div>
+          <div class="photo-grid" id="photo-grid"></div>
+        </div>
+      </div>
+
+      <!-- Settings & Plugins -->
+      <div class="tab-body" id="tab-settings">
+        <div class="card">
+          <h3>Location</h3>
+          <div class="field-grid">
+            <div>
+              <label for="lat-input">Latitude</label>
+              <input id="lat-input" type="number" step="0.0001" value="39.7033" style="width:100%">
+            </div>
+            <div>
+              <label for="lon-input">Longitude</label>
+              <input id="lon-input" type="number" step="0.0001" value="-80.0682" style="width:100%">
+            </div>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <button onclick="saveLocation()">Save &amp; Refresh Weather</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Plugins</h3>
+          <div class="row">
+            <button onclick="refreshPlugin('youtube-channel')">Refresh Fog-Bank</button>
+            <button onclick="refreshPlugin('kvn-aust')">Refresh KVN AUST</button>
+            <button class="ghost" onclick="loadPlugins()">Reload Status</button>
+          </div>
+          <pre id="plugins-json" style="margin-top:8px">Loading plugins...</pre>
+        </div>
+
+        <div class="card">
+          <h3>Encrypted API Keys</h3>
+          <div class="muted" style="margin-bottom:6px">Stored encrypted on frame with ChaCha20-Poly1305. Leave blank to keep existing values.</div>
+          <label for="k-yt">YouTube Data API Key (youtube_api_key)</label>
+          <input id="k-yt" type="password" placeholder="AIza..." style="width:100%">
+          <label for="k-g">Google API Key (google_api_key)</label>
+          <input id="k-g" type="password" placeholder="AIza..." style="width:100%">
+          <label for="k-wp">Windy Point Forecast Key (windy_point_key)</label>
+          <input id="k-wp" type="password" placeholder="Windy point key" style="width:100%">
+          <label for="k-ww">Windy Webcams Key (windy_webcams_key)</label>
+          <input id="k-ww" type="password" placeholder="Windy webcams key" style="width:100%">
+          <label for="k-wm">Windy Map Key (windy_map_key)</label>
+          <input id="k-wm" type="password" placeholder="Windy map key" style="width:100%">
+          <div class="row" style="margin-top:10px">
+            <button onclick="saveApiKeys()">Save Keys</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- System & OTA -->
+      <div class="tab-body" id="tab-system">
+        <div class="card">
+          <h3>OTA Firmware Upload (.apk)</h3>
+          <div class="muted" style="margin-bottom:8px">Uploads an APK directly to /api/system/install on the active frame and watches for restart.</div>
+          <div class="dropzone" id="ota-dropzone" onclick="document.getElementById('ota-picker').click()">
+            Drop signed APK here or click to select
+            <input id="ota-picker" type="file" accept=".apk" style="display:none" onchange="onOtaFileSelected(this.files)">
+          </div>
+          <div class="row">
+            <span class="muted" id="ota-file-label" style="flex:1">No APK selected</span>
+            <button id="btn-ota-upload" onclick="uploadOta()" disabled>Flash APK</button>
+          </div>
+          <div class="muted" id="ota-status-line" style="margin-top:6px"></div>
+        </div>
+
+        <div class="card">
+          <h3>System Info</h3>
+          <div class="row">
+            <button class="ghost" onclick="loadSystemInfo()">Refresh System Info</button>
+          </div>
+          <pre id="sysinfo-json">Click Refresh System Info...</pre>
+        </div>
+
+        <div class="card">
+          <h3>Live Telemetry (/api/status)</h3>
+          <pre id="raw-status-json">Waiting for frame...</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="modal" id="scan-modal">
+  <div class="modal-box">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <h3 style="color:var(--accent);font-size:13px">Discovered Frames</h3>
+      <button class="ghost" onclick="closeScanModal()">Close</button>
+    </div>
+    <div class="muted" id="scan-summary">Scanning...</div>
+    <div class="scan-list" id="scan-results"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const brightnessVal = document.getElementById('brightness-val');
+const volumeVal = document.getElementById('volume-val');
+
+let cfg = {
+  active_host: 'http://10.3.70.255:8088',
+  saved_frames: [],
+  view_mode: 'capture',
+  capture_interval_ms: 1000,
+  last_subnet: '10.3.70.0/24',
+};
+let captureTimer = null;
+let captureInFlight = false;
+let lastBlobUrl = null;
+let lastSnapshotBlob = null;
+let activeTab = 'broadcast';
+let selectedOtaFile = null;
+let otaPollTimer = null;
+
+function toast(msg, isErr) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = isErr ? 'err' : '';
+  el.style.display = 'block';
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2800);
+}
+
+function frameUrl(path, extraQuery) {
+  const clean = path.startsWith('/') ? path.slice(1) : path;
+  const params = new URLSearchParams();
+  params.set('host', cfg.active_host);
+  if (extraQuery) {
+    Object.keys(extraQuery).forEach((k) => params.set(k, String(extraQuery[k])));
+  }
+  return '/bridge/frame/' + clean + '?' + params.toString();
+}
+
+async function framePost(path, body) {
+  try {
+    const res = await fetch(frameUrl(path), {
+      method: 'POST',
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    let json = {};
+    try { json = JSON.parse(text); } catch (_) { json = { raw: text }; }
+    if (!res.ok) {
+      toast('Error ' + res.status + ': ' + (json.message || text), true);
+      return null;
+    }
+    toast('OK: ' + (json.status || json.mode || path));
+    refreshStatus();
+    return json;
+  } catch (err) {
+    toast('Request failed: ' + err, true);
+    return null;
+  }
+}
+
+async function saveDesktopConfig() {
+  try {
+    const res = await fetch('/bridge/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cfg),
+    });
+    if (res.ok) {
+      cfg = await res.json();
+      renderSavedFrames();
+    } else {
+      const err = await res.json().catch(() => ({ message: 'invalid config' }));
+      toast(err.message || 'Failed to save config', true);
+    }
+  } catch (err) {
+    toast('Config save error: ' + err, true);
+  }
+}
+
+function renderSavedFrames() {
+  const sel = document.getElementById('saved-frames');
+  sel.innerHTML = '';
+  (cfg.saved_frames || []).forEach((f) => {
+    const opt = document.createElement('option');
+    opt.value = f.url;
+    opt.textContent = f.name + ' (' + f.url.replace('http://', '') + ')';
+    if (f.url === cfg.active_host) opt.selected = true;
+    sel.appendChild(opt);
+  });
+  sel.onchange = () => {
+    document.getElementById('host-input').value = sel.value;
+    connectHost();
+  };
+}
+
+async function connectHost() {
+  const raw = document.getElementById('host-input').value.trim();
+  if (!raw) { toast('Enter a frame host or IP', true); return; }
+  cfg.active_host = raw;
+  await saveDesktopConfig();
+  document.getElementById('host-input').value = cfg.active_host;
+  setMonitorOverlay('Connecting to ' + cfg.active_host + '...');
+  await refreshStatus();
+  await loadSettings();
+  await loadVoiceAndMusic();
+  if (cfg.view_mode === 'mirror') {
+    await updateMirrorUrl();
+  } else {
+    captureOnce(false);
+  }
+  if (activeTab === 'photos') loadPhotos();
+  if (activeTab === 'settings') loadPlugins();
+  if (activeTab === 'system') loadSystemInfo();
+}
+
+async function saveCurrentFrame() {
+  const raw = document.getElementById('host-input').value.trim() || cfg.active_host;
+  const label = window.prompt('Label for this frame:', raw.replace('http://', ''));
+  if (!label) return;
+  cfg.active_host = raw;
+  cfg.saved_frames = (cfg.saved_frames || []).filter((f) => f.url !== raw);
+  cfg.saved_frames.unshift({ name: label.trim(), url: raw });
+  await saveDesktopConfig();
+  toast('Saved ' + label.trim());
+}
+
+function setMonitorOverlay(text) {
+  const el = document.getElementById('monitor-overlay');
+  if (!text) {
+    el.classList.add('hidden');
+    el.textContent = '';
+  } else {
+    el.classList.remove('hidden');
+    el.textContent = text;
+  }
+}
+
+async function setViewMode(mode) {
+  cfg.view_mode = mode === 'mirror' ? 'mirror' : 'capture';
+  document.getElementById('btn-view-capture').classList.toggle('active', cfg.view_mode === 'capture');
+  document.getElementById('btn-view-mirror').classList.toggle('active', cfg.view_mode === 'mirror');
+  document.getElementById('capture-controls').style.display = cfg.view_mode === 'capture' ? 'flex' : 'none';
+  document.getElementById('mirror-controls').style.display = cfg.view_mode === 'mirror' ? 'flex' : 'none';
+  document.getElementById('capture-img').style.display = cfg.view_mode === 'capture' ? 'block' : 'none';
+  document.getElementById('mirror-iframe').style.display = cfg.view_mode === 'mirror' ? 'block' : 'none';
+  stopCaptureTimer();
+  setMonitorOverlay('');
+  if (cfg.view_mode === 'mirror') {
+    await updateMirrorUrl();
+  } else {
+    startCaptureTimer();
+    captureOnce(false);
+  }
+  saveDesktopConfig();
+}
+
+async function updateMirrorUrl() {
+  try {
+    const res = await fetch('/bridge/display-url?host=' + encodeURIComponent(cfg.active_host));
+    if (!res.ok) return;
+    const j = await res.json();
+    const iframe = document.getElementById('mirror-iframe');
+    if (iframe.getAttribute('src') !== j.displayUrl) {
+      iframe.setAttribute('src', j.displayUrl);
+    }
+    document.getElementById('monitor-meta').textContent = 'Mirror ' + j.displayUrl;
+    setMonitorOverlay('');
+  } catch (err) {
+    setMonitorOverlay('Failed to load display mirror: ' + err);
+  }
+}
+
+function reloadMirror() {
+  const iframe = document.getElementById('mirror-iframe');
+  const src = iframe.getAttribute('src');
+  if (src) iframe.setAttribute('src', src);
+}
+
+async function openMirrorExternal() {
+  const res = await fetch('/bridge/display-url?host=' + encodeURIComponent(cfg.active_host));
+  if (res.ok) {
+    const j = await res.json();
+    window.open(j.displayUrl, '_blank');
+  }
+}
+
+function onCaptureRateChange() {
+  cfg.capture_interval_ms = Number(document.getElementById('capture-rate').value);
+  stopCaptureTimer();
+  startCaptureTimer();
+  saveDesktopConfig();
+}
+
+function stopCaptureTimer() {
+  if (captureTimer) {
+    clearInterval(captureTimer);
+    captureTimer = null;
+  }
+}
+
+function startCaptureTimer() {
+  stopCaptureTimer();
+  if (cfg.view_mode !== 'capture') return;
+  const ms = Number(cfg.capture_interval_ms);
+  if (ms > 0) {
+    captureTimer = setInterval(() => captureOnce(false), ms);
+  }
+}
+
+async function captureOnce(manual) {
+  if (captureInFlight && !manual) return;
+  captureInFlight = true;
+  const t0 = performance.now();
+  try {
+    const res = await fetch(frameUrl('/api/screenshot', { t: Date.now() }));
+    if (res.status === 501) {
+      stopCaptureTimer();
+      setMonitorOverlay('Host does not support Android screencap (HTTP 501). Switching to 60 FPS Mirror.');
+      toast('Non-Android host detected, switching to Mirror');
+      setTimeout(() => setViewMode('mirror'), 800);
+      return;
+    }
+    if (!res.ok) {
+      document.getElementById('monitor-meta').textContent = 'Capture HTTP ' + res.status;
+      if (!lastBlobUrl) setMonitorOverlay('Screenshot unavailable (HTTP ' + res.status + ')');
+      return;
+    }
+    const blob = await res.blob();
+    lastSnapshotBlob = blob;
+    const url = URL.createObjectURL(blob);
+    const preload = new Image();
+    preload.onload = () => {
+      document.getElementById('capture-img').src = url;
+      if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
+      lastBlobUrl = url;
+      setMonitorOverlay('');
+      const dt = Math.round(performance.now() - t0);
+      const kb = Math.round(blob.size / 1024);
+      document.getElementById('monitor-meta').textContent = 'LCD ' + kb + ' KB | ' + dt + ' ms';
+    };
+    preload.onerror = () => URL.revokeObjectURL(url);
+    preload.src = url;
+  } catch (err) {
+    document.getElementById('monitor-meta').textContent = 'Offline';
+    if (!lastBlobUrl) setMonitorOverlay('Frame unreachable: ' + cfg.active_host);
+  } finally {
+    captureInFlight = false;
+  }
+}
+
+function saveSnapshot() {
+  if (!lastSnapshotBlob) { toast('No screenshot captured yet', true); return; }
+  const a = document.createElement('a');
+  const url = URL.createObjectURL(lastSnapshotBlob);
+  a.href = url;
+  a.download = 'freemeo_' + Date.now() + '.png';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function refreshStatus() {
+  const dot = document.getElementById('status-dot');
+  const line = document.getElementById('status-text');
+  try {
+    const res = await fetch(frameUrl('/api/status'));
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const s = await res.json();
+    dot.className = 'dot ok';
+    const loc = s.city ? (s.city + (s.state ? ', ' + s.state : '') + ' ' + s.temp + 'F | ') : '';
+    const ver = s.rustVersion || s.version || '?';
+    const arch = s.arch ? (' | ' + s.arch) : '';
+    const up = typeof s.appUptimeSec === 'number' ? (' | up ' + s.appUptimeSec + 's') : '';
+    line.textContent = loc + (s.mode || 'UNKNOWN') + ' | v' + ver + arch + up;
+    document.getElementById('raw-status-json').textContent = JSON.stringify(s, null, 2);
+  } catch (err) {
+    dot.className = 'dot';
+    line.textContent = 'Offline (' + cfg.active_host.replace('http://', '') + ')';
+  }
+}
+
+async function loadSettings() {
+  try {
+    const res = await fetch(frameUrl('/api/settings/get'));
+    if (!res.ok) return;
+    const j = await res.json();
+    const st = j.settings || {};
+    if (st.lat) document.getElementById('lat-input').value = st.lat;
+    if (st.lon) document.getElementById('lon-input').value = st.lon;
+    if (st.crt_enabled) document.getElementById('crt-select').value = st.crt_enabled;
+    if (st.broadcast_era) document.getElementById('era-select').value = st.broadcast_era;
+    if (st.brightness !== undefined) {
+      document.getElementById('brightness-slider').value = st.brightness;
+      brightnessVal.textContent = st.brightness;
+    }
+    if (st.volume !== undefined) {
+      document.getElementById('volume-slider').value = st.volume;
+      volumeVal.textContent = st.volume;
+    }
+  } catch (_) {}
+}
+
+async function loadVoiceAndMusic() {
+  try {
+    const vr = await fetch(frameUrl('/api/voice/status'));
+    if (vr.ok) {
+      const v = await vr.json();
+      document.getElementById('voice-status-line').textContent =
+        'MP3s: ' + (v.mp3_count || 0) + ' | Phrases: ' + (v.phrase_count || 0) +
+        (v.muted ? ' | MUTED' : '') + (v.speaking ? ' | SPEAKING' : ' | Idle');
+    }
+  } catch (_) {}
+  try {
+    const mr = await fetch(frameUrl('/api/music/status'));
+    if (mr.ok) {
+      const m = await mr.json();
+      document.getElementById('music-status-line').textContent =
+        'Music: ' + (m.playing ? 'Playing' : 'Paused') +
+        (m.currentTrack ? ' | ' + m.currentTrack : '');
+    }
+  } catch (_) {}
+}
+
+function saveSetting(k, v) {
+  const o = {};
+  o[k] = String(v);
+  return framePost('/api/settings/set', o);
+}
+
+function speakCustom() {
+  const text = document.getElementById('speak-text').value.trim();
+  if (!text) { toast('Enter text to speak', true); return; }
+  framePost('/api/speak', { text });
+}
+
+function saveLocation() {
+  const lat = Number(document.getElementById('lat-input').value);
+  const lon = Number(document.getElementById('lon-input').value);
+  framePost('/api/location/set', { lat, lon, mode: 'manual' });
+}
+
+function saveApiKeys() {
+  const map = {
+    'k-yt': 'youtube_api_key',
+    'k-g': 'google_api_key',
+    'k-wp': 'windy_point_key',
+    'k-ww': 'windy_webcams_key',
+    'k-wm': 'windy_map_key',
+  };
+  const payload = {};
+  Object.keys(map).forEach((id) => {
+    const el = document.getElementById(id);
+    const val = el.value.trim();
+    if (val) { payload[map[id]] = val; el.value = ''; }
+  });
+  if (!Object.keys(payload).length) { toast('No new keys entered', true); return; }
+  framePost('/api/settings/set', payload);
+}
+
+async function loadPhotos() {
+  const grid = document.getElementById('photo-grid');
+  const summary = document.getElementById('photo-summary');
+  try {
+    const res = await fetch(frameUrl('/api/photos/list'));
+    if (!res.ok) { summary.textContent = 'Photo list failed (HTTP ' + res.status + ')'; return; }
+    const j = await res.json();
+    const list = j.photos || [];
+    summary.textContent = list.length + ' photos on frame';
+    grid.innerHTML = '';
+    list.slice(0, 120).forEach((name) => {
+      const tile = document.createElement('div');
+      tile.className = 'photo-tile';
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.src = frameUrl('/api/photos/file', { name });
+      img.alt = name;
+      const meta = document.createElement('div');
+      meta.className = 'pmeta';
+      const span = document.createElement('span');
+      span.className = 'pname';
+      span.title = name;
+      span.textContent = name;
+      const del = document.createElement('button');
+      del.className = 'danger';
+      del.textContent = 'Del';
+      del.onclick = () => deletePhoto(name);
+      meta.appendChild(span);
+      meta.appendChild(del);
+      tile.appendChild(img);
+      tile.appendChild(meta);
+      grid.appendChild(tile);
+    });
+  } catch (err) {
+    summary.textContent = 'Failed: ' + err;
+  }
+}
+
+async function uploadPhotos(fileList) {
+  if (!fileList || !fileList.length) return;
+  let ok = 0;
+  for (const file of fileList) {
+    try {
+      const res = await fetch(frameUrl('/api/photos/upload', { name: file.name }), {
+        method: 'POST',
+        body: file,
+      });
+      if (res.ok) ok += 1;
+    } catch (_) {}
+  }
+  toast('Uploaded ' + ok + ' of ' + fileList.length + ' photos');
+  document.getElementById('photo-picker').value = '';
+  loadPhotos();
+}
+
+async function deletePhoto(name) {
+  if (!window.confirm('Delete ' + name + ' from frame?')) return;
+  try {
+    const res = await fetch(frameUrl('/api/photos/delete', { name }), { method: 'POST' });
+    if (res.ok) {
+      toast('Deleted ' + name);
+      loadPhotos();
+    } else {
+      toast('Delete failed (HTTP ' + res.status + ')', true);
+    }
+  } catch (err) {
+    toast('Delete failed: ' + err, true);
+  }
+}
+
+async function loadPlugins() {
+  const pre = document.getElementById('plugins-json');
+  try {
+    const res = await fetch(frameUrl('/api/plugins'));
+    if (!res.ok) { pre.textContent = 'HTTP ' + res.status; return; }
+    pre.textContent = JSON.stringify(await res.json(), null, 2);
+  } catch (err) {
+    pre.textContent = 'Error: ' + err;
+  }
+}
+
+async function refreshPlugin(id) {
+  const res = await framePost('/api/plugins/' + encodeURIComponent(id) + '/refresh');
+  if (res) loadPlugins();
+}
+
+async function loadSystemInfo() {
+  const pre = document.getElementById('sysinfo-json');
+  try {
+    const res = await fetch(frameUrl('/api/system/info'));
+    if (!res.ok) { pre.textContent = 'HTTP ' + res.status; return; }
+    pre.textContent = JSON.stringify(await res.json(), null, 2);
+  } catch (err) {
+    pre.textContent = 'Error: ' + err;
+  }
+}
+
+function onOtaFileSelected(files) {
+  if (!files || !files.length) return;
+  selectedOtaFile = files[0];
+  const mb = (selectedOtaFile.size / (1024 * 1024)).toFixed(2);
+  document.getElementById('ota-file-label').textContent = selectedOtaFile.name + ' (' + mb + ' MB)';
+  document.getElementById('btn-ota-upload').disabled = false;
+}
+
+async function uploadOta() {
+  if (!selectedOtaFile) return;
+  const statusEl = document.getElementById('ota-status-line');
+  const btn = document.getElementById('btn-ota-upload');
+  btn.disabled = true;
+  statusEl.textContent = 'Uploading ' + selectedOtaFile.name + ' to ' + cfg.active_host + '...';
+  try {
+    const res = await fetch('/bridge/ota?host=' + encodeURIComponent(cfg.active_host), {
+      method: 'POST',
+      body: selectedOtaFile,
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      statusEl.textContent = 'OTA failed (HTTP ' + res.status + '): ' + text;
+      toast('OTA failed', true);
+      btn.disabled = false;
+      return;
+    }
+    statusEl.textContent = 'Install started. Waiting for frame restart...';
+    toast('OTA upload accepted');
+    watchRestart();
+  } catch (err) {
+    statusEl.textContent = 'Upload error: ' + err;
+    btn.disabled = false;
+  }
+}
+
+function watchRestart() {
+  clearInterval(otaPollTimer);
+  const statusEl = document.getElementById('ota-status-line');
+  let sawDown = false;
+  let attempts = 0;
+  otaPollTimer = setInterval(async () => {
+    attempts += 1;
+    if (attempts > 60) {
+      clearInterval(otaPollTimer);
+      statusEl.textContent = 'Restart poll timed out after 180s.';
+      document.getElementById('btn-ota-upload').disabled = false;
+      return;
+    }
+    try {
+      const res = await fetch(frameUrl('/api/status'));
+      if (!res.ok) { sawDown = true; statusEl.textContent = 'Frame restarting... (' + attempts + ')'; return; }
+      const s = await res.json();
+      if (sawDown || s.appUptimeSec <= 20) {
+        clearInterval(otaPollTimer);
+        statusEl.textContent = 'Restart complete: v' + (s.rustVersion || s.version) + ' (uptime ' + s.appUptimeSec + 's)';
+        document.getElementById('btn-ota-upload').disabled = false;
+        refreshStatus();
+        loadSystemInfo();
+      } else {
+        statusEl.textContent = 'Waiting for install/restart... (uptime ' + s.appUptimeSec + 's)';
+      }
+    } catch (_) {
+      sawDown = true;
+      statusEl.textContent = 'Frame restarting... (' + attempts + ')';
+    }
+  }, 3000);
+}
+
+async function scanLan() {
+  const subnet = document.getElementById('subnet-input').value.trim();
+  cfg.last_subnet = subnet;
+  saveDesktopConfig();
+  document.getElementById('scan-modal').classList.add('open');
+  document.getElementById('scan-summary').textContent = 'Scanning ' + subnet + ' on port 8088...';
+  document.getElementById('scan-results').innerHTML = '';
+  try {
+    const res = await fetch('/bridge/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subnet }),
+    });
+    const j = await res.json();
+    const frames = j.frames || [];
+    document.getElementById('scan-summary').textContent =
+      'Found ' + frames.length + ' frame(s) on ' + (j.subnet || subnet);
+    const list = document.getElementById('scan-results');
+    frames.forEach((f) => {
+      const row = document.createElement('div');
+      row.className = 'scan-item';
+      const info = document.createElement('span');
+      info.textContent = f.url.replace('http://', '') + ' | ' + (f.city || 'Unknown') + ' | ' + f.mode + ' | v' + f.version;
+      const btn = document.createElement('button');
+      btn.textContent = 'Connect';
+      btn.onclick = () => {
+        document.getElementById('host-input').value = f.url;
+        closeScanModal();
+        connectHost();
+      };
+      row.appendChild(info);
+      row.appendChild(btn);
+      list.appendChild(row);
+    });
+  } catch (err) {
+    document.getElementById('scan-summary').textContent = 'Scan failed: ' + err;
+  }
+}
+
+function closeScanModal() {
+  document.getElementById('scan-modal').classList.remove('open');
+}
+
+function switchTab(id) {
+  activeTab = id;
+  document.querySelectorAll('.tab').forEach((el) => el.classList.toggle('active', el.dataset.tab === id));
+  document.querySelectorAll('.tab-body').forEach((el) => el.classList.toggle('active', el.id === 'tab-' + id));
+  if (id === 'photos') loadPhotos();
+  if (id === 'settings') loadPlugins();
+  if (id === 'system') loadSystemInfo();
+}
+
+function wireDropzone(zoneId, onFiles) {
+  const z = document.getElementById(zoneId);
+  z.addEventListener('dragover', (e) => { e.preventDefault(); z.classList.add('dragover'); });
+  z.addEventListener('dragleave', () => z.classList.remove('dragover'));
+  z.addEventListener('drop', (e) => {
+    e.preventDefault();
+    z.classList.remove('dragover');
+    onFiles(e.dataTransfer.files);
+  });
+}
+
+async function init() {
+  wireDropzone('photo-dropzone', uploadPhotos);
+  wireDropzone('ota-dropzone', onOtaFileSelected);
+  try {
+    const res = await fetch('/bridge/config');
+    if (res.ok) cfg = await res.json();
+  } catch (_) {}
+  document.getElementById('host-input').value = cfg.active_host;
+  document.getElementById('subnet-input').value = cfg.last_subnet || '10.3.70.0/24';
+  document.getElementById('capture-rate').value = String(cfg.capture_interval_ms);
+  renderSavedFrames();
+  await setViewMode(cfg.view_mode || 'capture');
+  refreshStatus();
+  loadSettings();
+  loadVoiceAndMusic();
+  setInterval(() => { refreshStatus(); loadVoiceAndMusic(); }, 5000);
+}
+
+init();
+</script>
+</body>
+</html>

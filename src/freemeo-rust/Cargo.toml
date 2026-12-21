@@ -5,6 +5,7 @@ members = [
     "crates/freemeo-server",
     "crates/freemeo-cli",
     "crates/freemeo-ffi",
+    "crates/freemeo-desktop",
 ]
 
 [workspace.package]
