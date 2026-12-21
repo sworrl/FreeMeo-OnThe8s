@@ -75,7 +75,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         Thread {
-            val uiVersionCode = 962
+            val uiVersionCode = 963
             val voiceVersionCode = 961
             val assetsDir = AssetExtractor.ensureUiAssetsExtracted(this, uiVersionCode)
             val dataDir = File(filesDir, "rust_data").apply { mkdirs() }
