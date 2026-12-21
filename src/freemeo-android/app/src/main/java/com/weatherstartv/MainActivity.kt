@@ -75,8 +75,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         Thread {
-            val versionCode = 961
-            val assetsDir = AssetExtractor.ensureUiAssetsExtracted(this, versionCode)
+            val uiVersionCode = 962
+            val voiceVersionCode = 961
+            val assetsDir = AssetExtractor.ensureUiAssetsExtracted(this, uiVersionCode)
             val dataDir = File(filesDir, "rust_data").apply { mkdirs() }
             migrateLegacyPluginHistory(dataDir)
 
@@ -91,16 +92,30 @@ class MainActivity : AppCompatActivity() {
                 8089,
             )
 
-            // Extract 2,755 voice MP3s in background so kiosk boot stays fast on RK312x.
-            Thread {
-                AssetExtractor.ensureVoiceAssetsExtracted(this, versionCode)
-            }.start()
-
             waitForDisplayServer(attempts = 40)
             mainHandler.post {
                 webView.loadUrl("http://127.0.0.1:8089/")
             }
+
+            // Extract 2,755 voice MP3s in background once per voiceVersionCode, then rescan.
+            Thread {
+                AssetExtractor.ensureVoiceAssetsExtracted(this, voiceVersionCode)
+                triggerVoiceRescan()
+            }.start()
         }.start()
+    }
+
+    private fun triggerVoiceRescan() {
+        try {
+            val conn = URL("http://127.0.0.1:8088/api/voice/rescan").openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 2000
+            conn.readTimeout = 4000
+            conn.responseCode
+            conn.disconnect()
+        } catch (_: Exception) {
+            // Best-effort rescan.
+        }
     }
 
     private fun resolvePhotosDir(): File {

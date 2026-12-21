@@ -118,6 +118,7 @@ pub fn shared_routes(state: Arc<AppState>) -> Router {
         .route("/api/voice/ack", post(handle_voice_ack))
         .route("/api/voice/speak-weather", post(handle_speak_weather))
         .route("/api/voice/stop", post(handle_voice_stop))
+        .route("/api/voice/rescan", post(handle_voice_rescan))
         .route("/voice/*file", get(handle_voice_file))
         .route("/api/photos/status", get(handle_photos_status))
         .route("/api/photos/list", get(handle_photos_list))
@@ -736,6 +737,11 @@ async fn handle_voice_status(State(s): State<Arc<AppState>>) -> Json<Value> {
 async fn handle_voice_stop(State(s): State<Arc<AppState>>) -> Json<Value> {
     let gen = s.voice.stop();
     Json(json!({ "status": "ok", "generation": gen, "speaking": false }))
+}
+
+async fn handle_voice_rescan(State(s): State<Arc<AppState>>) -> Json<Value> {
+    let mp3_count = s.voice.set_voice_dir(s.cfg.assets_dir.join("voice"));
+    Json(json!({ "status": "ok", "mp3_count": mp3_count }))
 }
 
 async fn handle_photos_status(State(s): State<Arc<AppState>>) -> Json<Value> {
