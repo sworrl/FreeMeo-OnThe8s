@@ -10,6 +10,7 @@ use crate::api;
 use crate::state::AppState;
 
 pub const DISPLAY_HTML: &str = include_str!("../ui/display.html");
+pub const PHOTO_EFFECTS_JS: &str = include_str!("../ui/photo-effects.js");
 
 pub fn router(state: Arc<AppState>) -> Router {
     let cors = CorsLayer::new()
@@ -30,6 +31,17 @@ pub async fn display_index() -> Response {
     (
         [(header::CACHE_CONTROL, "no-store")],
         Html(DISPLAY_HTML),
+    )
+        .into_response()
+}
+
+pub async fn photo_effects_js() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        PHOTO_EFFECTS_JS,
     )
         .into_response()
 }

@@ -138,7 +138,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         Thread {
-            val uiVersionCode = 970
+            val uiVersionCode = 971
             val voiceVersionCode = 961
             val assetsDir = AssetExtractor.ensureUiAssetsExtracted(this, uiVersionCode)
             clockView.setAssetsDir(assetsDir)

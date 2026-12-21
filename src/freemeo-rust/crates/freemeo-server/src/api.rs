@@ -97,6 +97,7 @@ pub fn shared_routes(state: Arc<AppState>) -> Router {
         .route("/api/time", get(handle_time))
         .route("/api/system/info", get(handle_system_info))
         .route("/api/screenshot", get(handle_screenshot))
+        .route("/api/photo-effects.js", get(crate::display::photo_effects_js))
         .route("/api/settings/get", get(handle_settings_get))
         .route("/api/settings/set", post(handle_settings_set))
         .route("/api/location", get(handle_location_get))
@@ -797,7 +798,14 @@ async fn handle_photos_file(State(s): State<Arc<AppState>>, Query(q): Query<Name
         return (StatusCode::NOT_FOUND, "photo not found").into_response();
     };
     match tokio::fs::read(&path).await {
-        Ok(bytes) => ([(header::CONTENT_TYPE, mime_for(&q.name))], bytes).into_response(),
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, mime_for(&q.name)),
+                (header::CACHE_CONTROL, "public, max-age=3600"),
+            ],
+            bytes,
+        )
+            .into_response(),
         Err(_) => (StatusCode::NOT_FOUND, "read failed").into_response(),
     }
 }

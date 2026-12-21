@@ -68,117 +68,559 @@
     inset: 0;
     width: 1280px;
     height: 800px;
-    opacity: 0.52;
+    opacity: 0.72;
     image-rendering: auto;
+    will-change: transform;
+    transform-origin: center center;
     z-index: 0;
   }
-  .photo-fg-wrap {
+  .photo-scene {
+    position: absolute;
+    inset: 0;
+    width: 1280px;
+    height: 800px;
+    z-index: 1;
+    overflow: hidden;
+  }
+  .photo-atmo {
+    position: absolute;
+    inset: 0;
+    width: 1280px;
+    height: 800px;
+    z-index: 2;
+    pointer-events: none;
+  }
+  .fx-center-wrap {
     position: absolute;
     inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 1;
-    padding: 0;
+    padding: 18px;
   }
-  .photo-frame {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    max-width: 100%;
-    max-height: 100%;
-    will-change: transform;
-    transform-origin: center center;
+  .fx-cover-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
   }
-  .photo-fg {
-    max-width: 1280px;
-    max-height: 800px;
+  .fx-photo-img {
+    max-width: 1200px;
+    max-height: 740px;
     object-fit: contain;
     display: block;
-    box-shadow: 0 0 40px rgba(0, 0, 0, 0.45);
   }
-  .polaroid-caption {
-    display: none;
-    font-family: "Caveat", cursive, sans-serif;
-    font-size: 32px;
-    line-height: 1.05;
-    color: #2c2824;
-    margin-top: 10px;
-    text-align: center;
-    white-space: nowrap;
-  }
-  .tape {
-    display: none;
+  .fx-tape {
     position: absolute;
     width: 96px;
-    height: 26px;
-    background: rgba(245, 232, 185, 0.68);
-    border: 1px solid rgba(190, 175, 130, 0.45);
+    height: 24px;
+    background: rgba(245, 232, 185, 0.72);
+    border: 1px solid rgba(185, 168, 120, 0.42);
     box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
-    z-index: 4;
+    z-index: 5;
     pointer-events: none;
   }
-  .tape-tl { top: -11px; left: -24px; transform: rotate(-32deg); }
-  .tape-tr { top: -11px; right: -24px; transform: rotate(30deg); }
+  .fx-tape.tl { top: -10px; left: -24px; transform: rotate(-30deg); }
+  .fx-tape.tr { top: -10px; right: -24px; transform: rotate(28deg); }
 
-  /* Frame style variants */
-  .photo-frame.frame-polaroid {
-    background: #f8f5ee;
+  /* 1. Clean */
+  .fx-clean-card {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    will-change: transform;
+  }
+  .fx-clean-float .fx-photo-img { box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55); }
+  .fx-clean-cinema { padding: 34px 0; background: #000; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65); }
+  .fx-clean-cinema .fx-photo-img { max-height: 660px; }
+  .fx-clean-border { padding: 12px; background: #f8f7f3; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55); }
+  .fx-clean-border .fx-photo-img { max-width: 1080px; max-height: 680px; }
+  .fx-clean-luminous { padding: 4px; background: linear-gradient(135deg, rgba(255,255,255,0.65), rgba(255,213,79,0.45)); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6); }
+  .fx-clean-luminous .fx-photo-img { max-width: 1120px; max-height: 700px; }
+  .fx-clean-date {
+    position: absolute;
+    bottom: 12px;
+    left: 16px;
+    background: rgba(8, 12, 22, 0.68);
+    color: #fff;
+    padding: 4px 10px;
+    border-radius: 5px;
+    font-size: 14px;
+    letter-spacing: 0.4px;
+  }
+
+  /* 2. Film Strip */
+  .fx-film-strip {
+    width: 1200px;
+    padding: 14px 16px;
+    border-radius: 4px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.68);
+    will-change: transform;
+  }
+  .fx-film-sprockets {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    height: 18px;
+    align-items: center;
+  }
+  .fx-film-hole {
+    flex: 1;
+    height: 12px;
+    border-radius: 2px;
+    background: #2a2a2a;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .fx-film-edge {
+    display: flex;
+    justify-content: space-between;
+    font-family: "Courier New", monospace;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 2.5px;
+    padding: 6px 4px;
+    opacity: 0.9;
+  }
+  .fx-film-frames {
+    display: flex;
+    gap: 10px;
+    height: 460px;
+  }
+  .fx-film-count-1 { height: 520px; }
+  .fx-film-count-4 { height: 390px; }
+  .fx-film-cell {
+    position: relative;
+    flex: 1;
+    height: 100%;
+    overflow: hidden;
+    background: #050505;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .fx-film-tint { position: absolute; inset: 0; pointer-events: none; }
+  .fx-film-num {
+    position: absolute;
+    bottom: 6px;
+    right: 8px;
+    font-family: "Courier New", monospace;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+  }
+
+  /* 3. Polaroid */
+  .fx-scatter-stage { position: absolute; inset: 0; will-change: transform; }
+  .fx-polaroid-card {
+    position: absolute;
     padding: 16px 16px 14px 16px;
     border-radius: 3px;
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6);
   }
-  .photo-frame.frame-polaroid .photo-fg {
-    max-width: 960px;
-    max-height: 610px;
-    box-shadow: none;
+  .fx-polaroid-win {
+    width: 100%;
+    height: 360px;
+    overflow: hidden;
+    background: #1a1a1a;
+    border: 1px solid rgba(0, 0, 0, 0.14);
   }
-  .photo-frame.frame-polaroid .polaroid-caption { display: block; }
+  .fx-polaroid-card.square .fx-polaroid-win { height: 460px; }
+  .fx-polaroid-cap {
+    font-family: "Caveat", cursive, sans-serif;
+    font-size: 34px;
+    line-height: 1.05;
+    text-align: center;
+    margin-top: 10px;
+  }
+  .fx-polaroid-ago {
+    font-family: "Caveat", cursive, sans-serif;
+    font-size: 21px;
+    text-align: center;
+    opacity: 0.72;
+  }
 
-  .photo-frame.frame-gallery {
-    background: #141418;
-    padding: 20px;
-    border: 3px solid #d4af37;
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+  /* 4. Gallery Wall */
+  .fx-gallery-wall { position: absolute; inset: 0; will-change: transform; }
+  .fx-gallery-spotlight {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse at 50% 8%, rgba(255, 248, 224, 0.22) 0%, rgba(0, 0, 0, 0) 58%, rgba(0, 0, 0, 0.42) 100%);
+    pointer-events: none;
   }
-  .photo-frame.frame-gallery .photo-fg {
-    max-width: 980px;
-    max-height: 640px;
-    box-shadow: none;
+  .fx-gallery-frame {
+    position: absolute;
+    border: 10px solid #c9a23f;
+    padding: 18px 18px 34px 18px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.62), inset 0 1px 2px rgba(255, 255, 255, 0.3);
+  }
+  .fx-gallery-inner {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    border: 2px solid #d5cfc0;
+  }
+  .fx-gallery-glare {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(125deg, rgba(255, 255, 255, 0.14) 0%, transparent 40%, rgba(255, 255, 255, 0.05) 100%);
+    pointer-events: none;
+  }
+  .fx-gallery-plaque {
+    position: absolute;
+    bottom: 7px;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-family: Georgia, serif;
+    font-style: italic;
+    font-size: 14px;
+    color: #5c5448;
   }
 
-  .photo-frame.frame-scrapbook {
-    background: #f2ead7;
-    padding: 14px 14px 18px 14px;
-    border: 1px solid #d8cbb0;
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+  /* 5. Scrapbook */
+  .fx-scrapbook-wall { position: absolute; inset: 0; will-change: transform; }
+  .fx-scrapbook-title {
+    position: absolute;
+    top: 20px;
+    left: 34px;
+    font-family: "Caveat", cursive, sans-serif;
+    font-size: 46px;
+    opacity: 0.85;
   }
-  .photo-frame.frame-scrapbook .photo-fg {
-    max-width: 960px;
-    max-height: 620px;
-    box-shadow: none;
+  .fx-scrapbook-card {
+    position: absolute;
+    background: #faf5e8;
+    padding: 12px 12px 14px 12px;
+    border: 1px solid #d9ccb0;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
   }
-  .photo-frame.frame-scrapbook .tape { display: block; }
-  .photo-frame.frame-scrapbook .polaroid-caption { display: block; color: #3a3127; font-size: 28px; }
+  .fx-scrapbook-win { width: 100%; height: 320px; overflow: hidden; background: #1a1a1a; }
+  .fx-scrapbook-cap {
+    font-family: "Caveat", cursive, sans-serif;
+    font-size: 28px;
+    color: #3a3127;
+    text-align: center;
+    margin-top: 8px;
+  }
 
-  .photo-frame.frame-film {
-    background: #121212;
-    padding: 22px 14px;
-    border-radius: 2px;
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
-    background-image:
-      repeating-linear-gradient(to right, transparent 0 22px, #2b2b2b 22px 34px, transparent 34px 52px),
-      repeating-linear-gradient(to right, transparent 0 22px, #2b2b2b 22px 34px, transparent 34px 52px);
-    background-size: 100% 10px, 100% 10px;
-    background-position: 0 6px, 0 calc(100% - 6px);
-    background-repeat: no-repeat;
+  /* 6. Photo Booth */
+  .fx-booth-strip {
+    position: relative;
+    width: 440px;
+    padding: 26px 22px 22px 22px;
+    border-radius: 3px;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65);
+    text-align: center;
+    will-change: transform;
   }
-  .photo-frame.frame-film .photo-fg {
-    max-width: 1040px;
-    max-height: 650px;
-    box-shadow: none;
+  .fx-booth-pin {
+    position: absolute;
+    top: -10px;
+    left: 50%;
+    width: 22px;
+    height: 22px;
+    margin-left: -11px;
+    border-radius: 50%;
+    box-shadow: 0 3px 6px rgba(0, 0, 0, 0.45);
+  }
+  .fx-booth-title { font-size: 26px; font-weight: 700; letter-spacing: 3px; }
+  .fx-booth-date { font-size: 13px; opacity: 0.68; margin-bottom: 12px; }
+  .fx-booth-frames { display: flex; flex-direction: column; gap: 10px; }
+  .fx-booth-cell { width: 100%; height: 150px; overflow: hidden; background: #111; }
+
+  /* 7. Magazine */
+  .fx-mag-wrap { position: absolute; inset: 0; will-change: transform; }
+  .fx-mag-scrim-top {
+    position: absolute; left: 0; right: 0; top: 0; height: 220px;
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0.72) 0%, transparent 100%);
+  }
+  .fx-mag-scrim-bot {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 260px;
+    background: linear-gradient(0deg, rgba(0, 0, 0, 0.78) 0%, transparent 100%);
+  }
+  .fx-mag-top { position: absolute; top: 34px; left: 48px; }
+  .fx-mag-masthead {
+    font-size: 56px;
+    font-weight: 700;
+    letter-spacing: 8px;
+    text-shadow: 0 3px 12px rgba(0, 0, 0, 0.7);
+  }
+  .fx-mag-date { font-size: 18px; letter-spacing: 4px; color: #f2ece0; margin-top: 4px; opacity: 0.9; }
+  .fx-mag-bot { position: absolute; bottom: 42px; left: 48px; }
+  .fx-mag-headline { font-size: 52px; font-weight: 700; letter-spacing: 2px; text-shadow: 0 3px 12px rgba(0, 0, 0, 0.8); }
+  .fx-mag-sub { font-size: 22px; color: #ece6d8; letter-spacing: 1px; margin-top: 4px; }
+
+  /* 8. Wall Calendar */
+  .fx-cal-page {
+    width: 760px;
+    padding: 18px 26px 20px 26px;
+    border-radius: 4px;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+    will-change: transform;
+  }
+  .fx-cal-rings { display: flex; justify-content: space-between; margin-bottom: 12px; padding: 0 10px; }
+  .fx-cal-hole { width: 14px; height: 14px; border-radius: 50%; }
+  .fx-cal-photo { width: 100%; height: 340px; overflow: hidden; background: #111; }
+  .fx-cal-hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin: 12px 0 8px 0;
+    font-family: Georgia, serif;
+  }
+  .fx-cal-month { font-size: 30px; font-weight: 700; letter-spacing: 3px; }
+  .fx-cal-year { font-size: 26px; }
+  .fx-cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 2px;
+    text-align: center;
+  }
+  .fx-cal-dow { font-size: 12px; font-weight: 700; opacity: 0.6; padding-bottom: 4px; }
+  .fx-cal-day { font-size: 18px; padding: 4px 0; border-bottom: 1px solid rgba(0, 0, 0, 0.08); }
+  .fx-cal-day.active { border: 2px solid #c63b3b; border-radius: 50%; font-weight: 700; }
+  .fx-cal-footer { font-family: "Caveat", cursive, sans-serif; font-size: 24px; margin-top: 8px; }
+
+  /* 9. Collage */
+  .fx-collage-grid {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    gap: 6px;
+    background: #000;
+    will-change: transform;
+  }
+  .fx-collage-cell { overflow: hidden; position: relative; }
+  .fx-col-2-side { grid-template-columns: 1fr 1fr; }
+  .fx-col-2-stack { grid-template-rows: 1fr 1fr; }
+  .fx-col-2-offset { grid-template-columns: 1.4fr 1fr; }
+  .fx-col-3-triptych { grid-template-columns: 1fr 1fr 1fr; }
+  .fx-col-3-left { grid-template-columns: 1.35fr 1fr; grid-template-rows: 1fr 1fr; }
+  .fx-col-3-left .cell-0 { grid-row: 1 / span 2; }
+  .fx-col-3-right { grid-template-columns: 1fr 1.35fr; grid-template-rows: 1fr 1fr; }
+  .fx-col-3-right .cell-0 { grid-column: 2; grid-row: 1 / span 2; }
+  .fx-col-3-top { grid-template-columns: 1fr 1fr; grid-template-rows: 1.35fr 1fr; }
+  .fx-col-3-top .cell-0 { grid-column: 1 / span 2; }
+  .fx-col-4-grid { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+
+  /* 10. Picture in Picture */
+  .fx-pip-wrap { position: absolute; inset: 0; will-change: transform; }
+  .fx-pip-inset {
+    position: absolute;
+    width: 340px;
+    height: 240px;
+    border: 6px solid #fff;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+    overflow: hidden;
+  }
+  .fx-pip-inset.corner-tl { top: 32px; left: 32px; }
+  .fx-pip-inset.corner-tr { top: 32px; right: 32px; }
+  .fx-pip-inset.corner-bl { bottom: 32px; left: 32px; }
+  .fx-pip-inset.corner-br { bottom: 32px; right: 32px; }
+
+  /* 11. Then & Now */
+  .fx-tn-wrap {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    gap: 24px;
+    padding: 58px 42px;
+    will-change: transform;
+  }
+  .fx-tn-card {
+    position: relative;
+    flex: 1;
+    border: 6px solid #f2ece0;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+    overflow: hidden;
+  }
+  .fx-tn-wash { position: absolute; inset: 0; background: rgba(145, 105, 55, 0.16); pointer-events: none; }
+  .fx-tn-badge {
+    position: absolute; top: 16px; left: 18px;
+    font-size: 20px; font-weight: 700; letter-spacing: 4px; color: #fff;
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
+  }
+  .fx-tn-year {
+    position: absolute; bottom: 16px; left: 18px;
+    font-family: Georgia, serif; font-size: 46px; font-weight: 700; color: #fff;
+    text-shadow: 0 3px 10px rgba(0, 0, 0, 0.85);
+  }
+
+  /* 12. Postcard */
+  .fx-postcard {
+    display: flex;
+    width: 960px;
+    height: 560px;
+    background: #f6eedb;
+    padding: 18px;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+    gap: 18px;
+    will-change: transform;
+  }
+  .fx-pc-left { flex: 1.45; overflow: hidden; border: 1px solid #d2c5a6; }
+  .fx-pc-right {
+    flex: 1;
+    border-left: 2px solid #c6b694;
+    padding: 18px 18px 18px 24px;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    color: #3a3126;
+  }
+  .fx-pc-stamp {
+    align-self: flex-end;
+    border: 2px dashed #c63b3b;
+    padding: 10px 12px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    text-align: center;
+  }
+  .fx-pc-wave { font-family: "Courier New", monospace; font-size: 12px; opacity: 0.65; margin-top: 12px; }
+  .fx-pc-note { font-family: "Caveat", cursive, sans-serif; font-size: 40px; margin-top: 46px; }
+  .fx-pc-lines {
+    margin-top: auto;
+    height: 160px;
+    background: repeating-linear-gradient(to bottom, transparent 0 34px, rgba(60, 48, 34, 0.25) 34px 36px);
+  }
+
+  /* 13. 35mm Slide */
+  .fx-slide-mount {
+    position: relative;
+    width: 820px;
+    padding: 46px 56px 40px 56px;
+    border-radius: 10px;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.68);
+    will-change: transform;
+  }
+  .fx-slide-stripe { position: absolute; top: 0; left: 0; right: 0; height: 14px; border-radius: 10px 10px 0 0; }
+  .fx-slide-label {
+    font-family: "Courier New", monospace; font-size: 14px; font-weight: 700;
+    letter-spacing: 3px; color: #333; margin-bottom: 10px;
+  }
+  .fx-slide-win { width: 100%; height: 470px; overflow: hidden; border-radius: 6px; background: #000; box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.6); }
+  .fx-slide-date { font-family: "Courier New", monospace; font-size: 13px; color: #555; text-align: right; margin-top: 10px; letter-spacing: 1px; }
+
+  /* 14. VHS Camcorder */
+  .fx-vhs-wrap { position: absolute; inset: 0; will-change: transform; }
+  .fx-vhs-scanlines {
+    position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(0deg, transparent 0 2px, rgba(0, 0, 0, 0.14) 2px 3px);
+  }
+  .fx-vhs-hud {
+    position: absolute; inset: 0; pointer-events: none;
+    font-family: "Courier New", monospace; font-weight: 700;
+    text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.85);
+  }
+  .fx-vhs-tl { position: absolute; top: 34px; left: 44px; font-size: 32px; letter-spacing: 3px; }
+  .fx-vhs-bl { position: absolute; bottom: 38px; left: 44px; font-size: 30px; letter-spacing: 2px; }
+
+  /* 15. Contact Sheet */
+  .fx-contact-sheet {
+    width: 960px;
+    background: #101010;
+    padding: 20px 24px 24px 24px;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.72);
+    will-change: transform;
+  }
+  .fx-contact-hdr {
+    font-family: "Courier New", monospace; font-size: 14px; font-weight: 700;
+    color: #d6c8a8; letter-spacing: 2.5px; margin-bottom: 12px;
+  }
+  .fx-contact-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .fx-contact-cell {
+    position: relative; height: 245px; overflow: hidden;
+    border: 3px solid #2a2a2a; background: #000;
+  }
+  .fx-contact-cell.hero { border-width: 4px; }
+  .fx-contact-num {
+    position: absolute; bottom: 6px; left: 8px;
+    font-family: "Courier New", monospace; font-size: 13px; color: #f5d380;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  }
+
+  /* 16. Gazette / Newsprint */
+  .fx-newsprint {
+    width: 820px;
+    padding: 22px 28px 20px 28px;
+    color: #201d18;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.62);
+    will-change: transform;
+  }
+  .fx-np-masthead {
+    font-family: Georgia, serif; font-size: 42px; font-weight: 700;
+    text-align: center; letter-spacing: 2px; border-bottom: 3px double #201d18; padding-bottom: 6px;
+  }
+  .fx-np-dateline {
+    text-align: center; font-size: 12px; letter-spacing: 2px;
+    padding: 5px 0; border-bottom: 1px solid #201d18; margin-bottom: 14px;
+  }
+  .fx-np-photo { width: 100%; height: 470px; overflow: hidden; border: 1px solid #444; }
+  .fx-np-caption { font-family: Georgia, serif; font-size: 14px; text-align: center; margin-top: 10px; letter-spacing: 1px; }
+
+  /* 17. Glass Shadowbox */
+  .fx-glass-box {
+    position: relative;
+    padding: 28px;
+    background: rgba(255, 255, 255, 0.12);
+    border: 2px solid rgba(255, 255, 255, 0.45);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.52);
+    will-change: transform;
+  }
+  .fx-glass-box .fx-photo-img { max-width: 980px; max-height: 620px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4); }
+  .fx-glass-pin {
+    position: absolute; width: 14px; height: 14px; border-radius: 50%;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  }
+  .fx-glass-pin.tl { top: 8px; left: 8px; }
+  .fx-glass-pin.tr { top: 8px; right: 8px; }
+  .fx-glass-pin.bl { bottom: 8px; left: 8px; }
+  .fx-glass-pin.br { bottom: 8px; right: 8px; }
+  .fx-glass-sheen {
+    position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(125deg, rgba(255, 255, 255, 0.16) 0%, transparent 40%, rgba(255, 255, 255, 0.06) 100%);
+  }
+
+  /* 18. Art Deco Marquee */
+  .fx-marquee-frame {
+    padding: 16px;
+    border: 4px solid #d4af37;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.68);
+    will-change: transform;
+  }
+  .fx-marquee-inner { padding: 10px; border: 2px solid #d4af37; }
+  .fx-marquee-inner .fx-photo-img { max-width: 980px; max-height: 600px; }
+  .fx-marquee-cap { text-align: center; font-size: 16px; letter-spacing: 5px; margin-top: 10px; font-weight: 700; }
+
+  /* 19. Cyanotype */
+  .fx-cyanotype {
+    padding: 20px 22px 16px 22px;
+    border: 2px solid #cfe6ff;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.68);
+    will-change: transform;
+  }
+  .fx-cyan-win { position: relative; overflow: hidden; border: 1px solid rgba(207, 230, 255, 0.5); }
+  .fx-cyan-win .fx-photo-img { max-width: 980px; max-height: 610px; }
+  .fx-cyan-wash { position: absolute; inset: 0; background: rgba(16, 56, 118, 0.30); pointer-events: none; }
+  .fx-cyan-meta {
+    font-family: "Courier New", monospace; font-size: 13px;
+    letter-spacing: 2px; margin-top: 10px; text-align: right; opacity: 0.9;
+  }
+
+  /* 20. Triptych Split */
+  .fx-triptych {
+    display: flex;
+    width: 1120px;
+    height: 600px;
+    will-change: transform;
+  }
+  .fx-triptych-panel {
+    flex: 1;
+    height: 100%;
+    overflow: hidden;
+    border: 4px solid #111;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.58);
   }
   #photo-empty {
     position: absolute;
@@ -538,26 +980,14 @@
     <!-- Layer 1: Exact Photo Mode + Advanced Weather Clock -->
     <div id="layer-photos" class="mode-layer">
       <div id="photo-slot-a" class="photo-slot active-slot">
-        <canvas class="photo-bg" width="48" height="30"></canvas>
-        <div class="photo-fg-wrap">
-          <div class="photo-frame frame-none">
-            <div class="tape tape-tl"></div>
-            <div class="tape tape-tr"></div>
-            <img class="photo-fg" alt="">
-            <div class="polaroid-caption"></div>
-          </div>
-        </div>
+        <canvas class="photo-bg" width="32" height="20"></canvas>
+        <div class="photo-scene"></div>
+        <div class="photo-atmo"></div>
       </div>
       <div id="photo-slot-b" class="photo-slot">
-        <canvas class="photo-bg" width="48" height="30"></canvas>
-        <div class="photo-fg-wrap">
-          <div class="photo-frame frame-none">
-            <div class="tape tape-tl"></div>
-            <div class="tape tape-tr"></div>
-            <img class="photo-fg" alt="">
-            <div class="polaroid-caption"></div>
-          </div>
-        </div>
+        <canvas class="photo-bg" width="32" height="20"></canvas>
+        <div class="photo-scene"></div>
+        <div class="photo-atmo"></div>
       </div>
       <div id="photo-empty">No photos found</div>
       <div id="photo-date-badge"></div>
@@ -640,6 +1070,7 @@
 
 <audio id="voice-audio" preload="none"></audio>
 
+<script src="/api/photo-effects.js"></script>
 <script>
 (function () {
   'use strict';
@@ -814,31 +1245,9 @@
   var moonImg = new Image();
   moonImg.src = '/images/icons/current-conditions/Clear.gif';
 
-  // Exact 15 Ken Burns presets from PhotoSlideshowView.java:238
-  var KB_PRESETS = [
-    [1.00, 1.08, -0.02, 0.00, 0.02, 0.00],
-    [1.08, 1.00, 0.02, 0.00, -0.02, 0.00],
-    [1.00, 1.06, 0.00, 0.00, 0.00, 0.00],
-    [1.06, 1.00, 0.00, 0.00, 0.00, 0.00],
-    [1.05, 1.05, -0.03, 0.00, 0.03, 0.00],
-    [1.05, 1.05, 0.03, 0.00, -0.03, 0.00],
-    [1.05, 1.05, 0.00, -0.02, 0.00, 0.02],
-    [1.05, 1.05, 0.00, 0.02, 0.00, -0.02],
-    [1.00, 1.07, -0.02, -0.01, 0.02, 0.01],
-    [1.07, 1.00, 0.02, 0.01, -0.02, -0.01],
-    [1.00, 1.06, 0.02, -0.01, -0.02, 0.01],
-    [1.06, 1.00, -0.02, 0.01, 0.02, -0.01],
-    [1.02, 1.08, 0.00, 0.00, 0.00, 0.00],
-    [1.00, 1.05, 0.00, 0.01, 0.00, -0.01],
-    [1.00, 1.08, -0.01, -0.005, 0.01, 0.005]
-  ];
-  var FRAME_STYLES = ['frame-none', 'frame-polaroid', 'frame-gallery', 'frame-scrapbook', 'frame-film', 'frame-none'];
-  var TRANSITION_NAMES = [
-    'crossfade', 'slide-left', 'slide-right', 'slide-up', 'slide-down',
-    'push-left', 'push-right', 'push-up', 'push-down',
-    'zoom-in', 'zoom-out', 'rotate-zoom', 'flip-y', 'flip-x',
-    'slide-diag-tl', 'slide-diag-br'
-  ];
+  var FX = window.FreemeoPhotoFX || null;
+  var photoPool = [];
+  var currentEffect = null;
 
   // ── State ──
   var currentMode = 'photos';
@@ -1295,7 +1704,8 @@
 
   function computeClockOverlapFraction() {
     if (!activeSlot) return 0;
-    var fgEl = activeSlot.querySelector('.photo-frame');
+    if (activeSlot.dataset && activeSlot.dataset.fullBleed === '1') return 1;
+    var fgEl = activeSlot.querySelector('.photo-content-bounds') || activeSlot.querySelector('.photo-scene');
     if (!fgEl) return 0;
     var cr = clockOverlay.getBoundingClientRect();
     var pr = fgEl.getBoundingClientRect();
@@ -1311,7 +1721,8 @@
 
   function computeNativeCornerOverlap() {
     if (!activeSlot) return 0;
-    var fgEl = activeSlot.querySelector('.photo-frame');
+    if (activeSlot.dataset && activeSlot.dataset.fullBleed === '1') return 1;
+    var fgEl = activeSlot.querySelector('.photo-content-bounds') || activeSlot.querySelector('.photo-scene');
     if (!fgEl) return 0;
     var pr = fgEl.getBoundingClientRect();
     var sr = stageEl.getBoundingClientRect();
@@ -1655,82 +2066,148 @@
     return '';
   }
 
-  function pickNonRepeat(len, lastIdx) {
-    if (len <= 1) return 0;
-    var idx = Math.floor(Math.random() * len);
-    if (idx === lastIdx) idx = (idx + 1) % len;
-    return idx;
+  function photoFileUrl(name) {
+    return '/api/photos/file?name=' + encodeURIComponent(name);
   }
 
-  function startKenBurns(frameEl, tiltDeg) {
-    var kbIdx = pickNonRepeat(KB_PRESETS.length, lastKbIdx);
-    lastKbIdx = kbIdx;
-    var p = KB_PRESETS[kbIdx];
-    var dur = Math.max(5, clockSettings.photoDurationSec);
-    var r = tiltDeg ? (' rotate(' + tiltDeg.toFixed(2) + 'deg)') : '';
-    var sx = (p[2] * 1280).toFixed(1), sy = (p[3] * 800).toFixed(1);
-    var ex = (p[4] * 1280).toFixed(1), ey = (p[5] * 800).toFixed(1);
-    frameEl.style.transition = 'none';
-    frameEl.style.transform = 'translate3d(' + sx + 'px,' + sy + 'px,0) scale(' + p[0] + ')' + r;
-    void frameEl.offsetWidth;
-    frameEl.style.transition = 'transform ' + dur + 's linear';
-    frameEl.style.transform = 'translate3d(' + ex + 'px,' + ey + 'px,0) scale(' + p[1] + ')' + r;
+  function refreshPhotoPool() {
+    fetch('/api/photos/list')
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d && Array.isArray(d.photos)) {
+          photoPool = d.photos.map(function (p) { return p.name; }).filter(Boolean);
+        }
+      })
+      .catch(function () {});
   }
 
-  function runTransition(inSlot, outSlot, transName) {
-    var durMs = 900;
-    var ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
-    if (transTimer) { clearTimeout(transTimer); transTimer = null; }
-    inSlot.style.willChange = 'transform, opacity';
-    outSlot.style.willChange = 'transform, opacity';
-    inSlot.style.transition = 'none';
-    outSlot.style.transition = 'none';
-    inSlot.style.transform = 'translate3d(0,0,0)';
-    outSlot.style.transform = 'translate3d(0,0,0)';
-    inSlot.style.opacity = '1';
-    outSlot.style.opacity = '1';
-    inSlot.className = 'photo-slot active-slot';
-    outSlot.className = 'photo-slot exiting-slot';
-
-    var outTarget = '';
-    if (transName === 'slide-left') { inSlot.style.transform = 'translate3d(1280px,0,0)'; }
-    else if (transName === 'slide-right') { inSlot.style.transform = 'translate3d(-1280px,0,0)'; }
-    else if (transName === 'slide-up') { inSlot.style.transform = 'translate3d(0,800px,0)'; }
-    else if (transName === 'slide-down') { inSlot.style.transform = 'translate3d(0,-800px,0)'; }
-    else if (transName === 'push-left') { inSlot.style.transform = 'translate3d(1280px,0,0)'; outTarget = 'translate3d(-1280px,0,0)'; }
-    else if (transName === 'push-right') { inSlot.style.transform = 'translate3d(-1280px,0,0)'; outTarget = 'translate3d(1280px,0,0)'; }
-    else if (transName === 'push-up') { inSlot.style.transform = 'translate3d(0,800px,0)'; outTarget = 'translate3d(0,-800px,0)'; }
-    else if (transName === 'push-down') { inSlot.style.transform = 'translate3d(0,-800px,0)'; outTarget = 'translate3d(0,800px,0)'; }
-    else if (transName === 'zoom-in') { inSlot.style.transform = 'scale(0.62)'; inSlot.style.opacity = '0'; }
-    else if (transName === 'zoom-out') { inSlot.style.transform = 'scale(1.38)'; inSlot.style.opacity = '0'; }
-    else if (transName === 'rotate-zoom') { inSlot.style.transform = 'scale(0.7) rotate(-8deg)'; inSlot.style.opacity = '0'; }
-    else if (transName === 'flip-y') { inSlot.style.transform = 'perspective(1200px) rotateY(90deg)'; inSlot.style.opacity = '0'; }
-    else if (transName === 'flip-x') { inSlot.style.transform = 'perspective(1200px) rotateX(90deg)'; inSlot.style.opacity = '0'; }
-    else if (transName === 'slide-diag-tl') { inSlot.style.transform = 'translate3d(-1280px,-800px,0)'; }
-    else if (transName === 'slide-diag-br') { inSlot.style.transform = 'translate3d(1280px,800px,0)'; }
-    else { inSlot.style.opacity = '0'; }
-
-    void inSlot.offsetWidth;
-    var prop = 'transform ' + durMs + 'ms ' + ease + ', opacity ' + durMs + 'ms ease';
-    inSlot.style.transition = prop;
-    outSlot.style.transition = prop;
-    inSlot.style.transform = 'translate3d(0,0,0) scale(1) rotate(0deg)';
-    inSlot.style.opacity = '1';
-    if (outTarget) {
-      outSlot.style.transform = outTarget;
-    } else if (transName === 'crossfade' || transName === 'zoom-in' || transName === 'zoom-out' || transName === 'rotate-zoom' || transName === 'flip-y' || transName === 'flip-x') {
-      outSlot.style.opacity = '0';
+  function pickNeighborPhotos(heroName, neededCount) {
+    var out = [{ name: heroName, url: photoFileUrl(heroName) }];
+    if (neededCount <= 1 || photoPool.length <= 1) return out;
+    var heroIdx = photoPool.indexOf(heroName);
+    var step = 1;
+    while (out.length < neededCount && step < photoPool.length) {
+      var cand = photoPool[(Math.max(0, heroIdx) + step) % photoPool.length];
+      if (cand && cand !== heroName) {
+        out.push({ name: cand, url: photoFileUrl(cand) });
+      }
+      step += 1;
     }
+    return out;
+  }
 
-    transTimer = setTimeout(function () {
-      outSlot.className = 'photo-slot';
-      outSlot.style.transition = 'none';
-      outSlot.style.opacity = '0';
-      outSlot.style.transform = 'none';
-      outSlot.style.willChange = 'auto';
-      inSlot.style.willChange = 'auto';
-      transTimer = null;
-    }, durMs + 60);
+  function preloadImages(items, timeoutMs, cb) {
+    var done = false;
+    var loaded = new Array(items.length);
+    var remaining = items.length;
+    var timer = setTimeout(function () {
+      if (done) return;
+      done = true;
+      cb(loaded);
+    }, timeoutMs || 4500);
+    if (remaining === 0) {
+      clearTimeout(timer);
+      cb(loaded);
+      return;
+    }
+    items.forEach(function (it, idx) {
+      var img = new Image();
+      img.onload = function () {
+        loaded[idx] = img;
+        remaining -= 1;
+        if (!done && remaining <= 0) {
+          done = true;
+          clearTimeout(timer);
+          cb(loaded);
+        }
+      };
+      img.onerror = function () {
+        loaded[idx] = null;
+        remaining -= 1;
+        if (!done && remaining <= 0) {
+          done = true;
+          clearTimeout(timer);
+          cb(loaded);
+        }
+      };
+      img.src = it.url;
+    });
+  }
+
+  function releaseSlotMemory(slot) {
+    if (!slot) return;
+    var sc = slot.querySelector('.photo-scene');
+    if (sc) {
+      var imgs = sc.querySelectorAll('img');
+      for (var i = 0; i < imgs.length; i++) {
+        imgs[i].removeAttribute('src');
+      }
+      sc.innerHTML = '';
+    }
+    var at = slot.querySelector('.photo-atmo');
+    if (at) at.style.background = 'none';
+  }
+
+  function renderPhotoWithEffect(heroName, forcedEffect) {
+    if (!FX) return;
+    var fx = forcedEffect || FX.pickNextEffect({ poolLength: Math.max(1, photoPool.length) });
+    var needed = Math.max(1, fx.photoCount || 1);
+    var items = pickNeighborPhotos(heroName, needed);
+    loadingPhotoName = heroName;
+    preloadImages(items, 5000, function (imgs) {
+      if (loadingPhotoName === heroName) loadingPhotoName = '';
+      var validItems = [];
+      var heroImg = null;
+      for (var i = 0; i < items.length; i++) {
+        if (imgs[i]) {
+          validItems.push(items[i]);
+          if (!heroImg) heroImg = imgs[i];
+        }
+      }
+      if (validItems.length === 0 || !heroImg) return;
+      lastPhotoName = heroName;
+      currentEffect = fx;
+      photoDateBadge.style.display = 'none';
+
+      var inSlot = photoDisplayedOnce ? standbySlot : activeSlot;
+      var outSlot = photoDisplayedOnce ? activeSlot : standbySlot;
+      var bg = inSlot.querySelector('.photo-bg');
+      var scene = inSlot.querySelector('.photo-scene');
+      var atmo = inSlot.querySelector('.photo-atmo');
+
+      // 1. Lighter unstretched cover-cropped ambient blur + slow living GPU drift
+      FX.renderAmbientBg(bg, heroImg);
+      FX.applyBgDrift(bg, fx.bgDrift, Math.max(8, clockSettings.photoDurationSec));
+
+      // 2. Detailed mode scene + lightweight gradient atmosphere wash
+      var meta = FX.buildSceneDom(scene, fx, validItems, { clockPosition: clockSettings.position });
+      inSlot.dataset.fullBleed = meta.fullBleed ? '1' : '0';
+      if (atmo) {
+        atmo.style.background = (fx.atmo && fx.atmo.bg) ? fx.atmo.bg : 'none';
+      }
+
+      // 3. Ken Burns on scene primary element
+      if (meta.kenBurnsTarget) {
+        FX.applyKenBurns(meta.kenBurnsTarget, fx.kb, Math.max(6, clockSettings.photoDurationSec), meta.tiltDeg || 0);
+      }
+
+      // 4. GPU-only transition + aggressive bitmap cleanup on outgoing slot
+      if (photoDisplayedOnce) {
+        FX.applyTransition(inSlot, outSlot, fx.transition, function () {
+          releaseSlotMemory(outSlot);
+        });
+        standbySlot = outSlot;
+        activeSlot = inSlot;
+      } else {
+        photoDisplayedOnce = true;
+        inSlot.className = 'photo-slot active-slot';
+        inSlot.style.opacity = '1';
+        inSlot.style.transform = 'none';
+        outSlot.className = 'photo-slot';
+        outSlot.style.opacity = '0';
+        releaseSlotMemory(outSlot);
+      }
+    });
   }
 
   function refreshPhotos() {
@@ -1740,63 +2217,7 @@
         if (st.current) {
           photoEmpty.style.display = 'none';
           if (st.current !== lastPhotoName && st.current !== loadingPhotoName) {
-            var nextName = st.current;
-            loadingPhotoName = nextName;
-            var url = '/api/photos/file?name=' + encodeURIComponent(nextName);
-            var pre = new Image();
-            pre.onerror = function () {
-              if (loadingPhotoName === nextName) loadingPhotoName = '';
-            };
-            pre.onload = function () {
-              if (loadingPhotoName === nextName) loadingPhotoName = '';
-              lastPhotoName = nextName;
-              var inSlot = photoDisplayedOnce ? standbySlot : activeSlot;
-              var outSlot = photoDisplayedOnce ? activeSlot : standbySlot;
-              var bg = inSlot.querySelector('.photo-bg');
-              var frame = inSlot.querySelector('.photo-frame');
-              var fg = inSlot.querySelector('.photo-fg');
-              var cap = inSlot.querySelector('.polaroid-caption');
-              var dateStr = formatPhotoDate(nextName);
-
-              var styleClass = FRAME_STYLES[frameIdx % FRAME_STYLES.length];
-              frameIdx += 1;
-              frame.className = 'photo-frame ' + styleClass;
-              var bgCtx = bg.getContext('2d');
-              if (bgCtx) {
-                bgCtx.imageSmoothingEnabled = true;
-                bgCtx.clearRect(0, 0, 48, 30);
-                bgCtx.drawImage(pre, 0, 0, 48, 30);
-              }
-              fg.src = url;
-              cap.textContent = dateStr;
-
-              var tilt = (styleClass === 'frame-polaroid' || styleClass === 'frame-scrapbook')
-                ? ((Math.random() * 5) - 2.5)
-                : 0;
-              startKenBurns(frame, tilt);
-
-              if (styleClass === 'frame-none' && dateStr) {
-                photoDateBadge.textContent = dateStr;
-                photoDateBadge.style.display = 'block';
-              } else {
-                photoDateBadge.style.display = 'none';
-              }
-
-              if (photoDisplayedOnce) {
-                var ti = pickNonRepeat(TRANSITION_NAMES.length, lastTransIdx);
-                lastTransIdx = ti;
-                runTransition(inSlot, outSlot, TRANSITION_NAMES[ti]);
-                standbySlot = outSlot;
-                activeSlot = inSlot;
-              } else {
-                photoDisplayedOnce = true;
-                inSlot.className = 'photo-slot active-slot';
-                inSlot.style.opacity = '1';
-                outSlot.className = 'photo-slot';
-                outSlot.style.opacity = '0';
-              }
-            };
-            pre.src = url;
+            renderPhotoWithEffect(st.current, null);
           }
         } else {
           photoEmpty.style.display = 'flex';
@@ -1811,6 +2232,17 @@
       })
       .catch(function () {});
   }
+
+  window.__photoFXDebug = {
+    get catalogCount() { return FX ? FX.CATALOG_SIZE : 0; },
+    get currentEffect() { return currentEffect ? { id: currentEffect.id, modeId: currentEffect.modeId, variantId: currentEffect.variantId, transitionId: currentEffect.transitionId, kbId: currentEffect.kbId, bgDriftId: currentEffect.bgDriftId } : null; },
+    applyMode: function (modeId, variantId) {
+      if (!FX || !lastPhotoName) return false;
+      var fx = FX.getEffectByMode(modeId, variantId);
+      renderPhotoWithEffect(lastPhotoName, fx);
+      return true;
+    }
+  };
 
   function syncModeFromServer() {
     if (Date.now() - lastModeChangeMs < 5000) return;
@@ -1923,6 +2355,7 @@
   // ── Boot ──
   refreshSettings();
   refreshWeather();
+  refreshPhotoPool();
   fetch('/api/status')
     .then(function (r) { return r.json(); })
     .then(function (st) {
@@ -1934,6 +2367,7 @@
 
   setInterval(refreshWeather, 60000);
   setInterval(refreshSettings, 30000);
+  setInterval(refreshPhotoPool, 60000);
   setInterval(syncModeFromServer, 5000);
   setInterval(pollVoice, 1500);
   setInterval(function () {
