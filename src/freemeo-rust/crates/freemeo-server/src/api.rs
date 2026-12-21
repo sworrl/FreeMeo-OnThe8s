@@ -567,6 +567,7 @@ async fn handle_mode_weather(State(s): State<Arc<AppState>>) -> Json<Value> {
 
 async fn handle_mode_photos(State(s): State<Arc<AppState>>) -> Json<Value> {
     s.photos.set_mode(DisplayMode::Photo);
+    let _ = s.voice.stop();
     Json(json!({ "status": "ok", "mode": "PHOTO" }))
 }
 
@@ -1561,6 +1562,29 @@ window.Android={{
   getMusicApiStreamUrl:function(){{return '';}},
   registerMusicApi:function(){{}}
 }};
+window._ot8OnCycleComplete=function(){{
+  if(window.Android&&window.Android.onWeatherCycleComplete){{
+    window.Android.onWeatherCycleComplete();
+  }}
+}};
+window._ot8CycleActive=(SETTINGS.photos_enabled!=='false');
+window.addEventListener('message',function(ev){{
+  var m=ev&&ev.data;
+  if(!m||typeof m!=='object')return;
+  if(m.type==='ot8StartCycle'){{
+    window._ot8OnCycleComplete=function(){{
+      if(window.Android&&window.Android.onWeatherCycleComplete){{
+        window.Android.onWeatherCycleComplete();
+      }}
+    }};
+    window._ot8CycleActive=(SETTINGS.photos_enabled!=='false');
+    if(window.resetDisplayCycle)window.resetDisplayCycle();
+    if(window.musicSetEnabled)window.musicSetEnabled(SETTINGS.music_enabled!=='0'&&!NIGHT);
+  }}else if(m.type==='ot8PauseCycle'){{
+    window._ot8CycleActive=false;
+    if(window.musicSetEnabled)window.musicSetEnabled(false);
+  }}
+}});
 }})();"#
     );
     ([(header::CONTENT_TYPE, "application/javascript; charset=utf-8")], js).into_response()

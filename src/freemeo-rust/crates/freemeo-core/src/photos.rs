@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -43,6 +44,8 @@ struct PhotoInner {
     index: usize,
     entries: Vec<PhotoEntry>,
     receipts: std::collections::HashSet<String>,
+    mode_entered_at: Instant,
+    last_photo_advance: Instant,
 }
 
 pub struct PhotoManager {
@@ -64,6 +67,8 @@ impl PhotoManager {
                 index: 0,
                 entries: Vec::new(),
                 receipts: std::collections::HashSet::new(),
+                mode_entered_at: Instant::now(),
+                last_photo_advance: Instant::now(),
             }),
         };
         mgr.rescan()?;
@@ -120,12 +125,37 @@ impl PhotoManager {
 
     pub fn set_mode(&self, mode: DisplayMode) {
         if let Ok(mut g) = self.inner.write() {
+            let now = Instant::now();
             g.mode = mode;
+            g.mode_entered_at = now;
+            if mode == DisplayMode::Photo {
+                g.last_photo_advance = now;
+            }
             g.current_screen = match mode {
                 DisplayMode::Photo => "Photo Mode".into(),
                 DisplayMode::Weather => "Current Conditions".into(),
             };
         }
+    }
+
+    pub fn mode_elapsed(&self) -> Duration {
+        self.inner
+            .read()
+            .map(|g| g.mode_entered_at.elapsed())
+            .unwrap_or_default()
+    }
+
+    pub fn advance_if_due(&self, interval: Duration) -> Option<String> {
+        let mut g = self.inner.write().ok()?;
+        if g.mode != DisplayMode::Photo || !g.running || g.entries.len() <= 1 {
+            return None;
+        }
+        if g.last_photo_advance.elapsed() < interval {
+            return None;
+        }
+        g.index = (g.index + 1) % g.entries.len();
+        g.last_photo_advance = Instant::now();
+        Some(g.entries[g.index].name.clone())
     }
 
     pub fn is_running(&self) -> bool {
@@ -182,6 +212,7 @@ impl PhotoManager {
             return None;
         }
         g.index = (g.index + 1) % g.entries.len();
+        g.last_photo_advance = Instant::now();
         Some(g.entries[g.index].name.clone())
     }
 
@@ -237,5 +268,31 @@ impl PhotoManager {
         fs::remove_file(path)?;
         self.rescan()?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn advance_if_due_cycles_in_photo_mode_only() {
+        let dir = std::env::temp_dir().join(format!("freemeo_photo_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.jpg"), b"aaa").unwrap();
+        fs::write(dir.join("b.jpg"), b"bbb").unwrap();
+
+        let mgr = PhotoManager::open(&dir).unwrap();
+        assert_eq!(mgr.current_photo().as_deref(), Some("a.jpg"));
+        assert_eq!(mgr.advance_if_due(Duration::from_secs(60)), None);
+        assert_eq!(mgr.advance_if_due(Duration::ZERO).as_deref(), Some("b.jpg"));
+        assert_eq!(mgr.current_photo().as_deref(), Some("b.jpg"));
+
+        mgr.set_mode(DisplayMode::Weather);
+        assert_eq!(mgr.advance_if_due(Duration::ZERO), None);
+        assert_eq!(mgr.current_photo().as_deref(), Some("b.jpg"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

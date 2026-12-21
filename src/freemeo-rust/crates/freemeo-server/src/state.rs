@@ -7,7 +7,7 @@ use freemeo_core::config::SettingsStore;
 use freemeo_core::host::HostManager;
 use freemeo_core::music::MusicController;
 use freemeo_core::pairing::PairingManager;
-use freemeo_core::photos::PhotoManager;
+use freemeo_core::photos::{DisplayMode, PhotoManager};
 use freemeo_core::plugins::PluginManager;
 use freemeo_core::space_weather::SpaceWeatherCache;
 use freemeo_core::voice::{SpeakTrigger, VoiceEngine};
@@ -111,22 +111,66 @@ impl AppState {
             }
         });
 
-        // :x8 Local-on-the-8s announcement watcher (respects v9.5.3 mute ordering)
+        // 1-second v9.5.3 PhotoFrameController scheduler:
+        // - Advances slideshow every photo_duration sec while in PHOTO mode
+        // - Switches PHOTO -> WEATHER at :x8 (seconds 0..4) and speaks Allen intro
+        // - Enforces WEATHER -> PHOTO fallback (>120s when min%10 in 1..=6, or >=300s)
         let s = self.clone();
         tokio::spawn(async move {
-            let mut last_min = 99u32;
+            let mut last_ot8_min = 99u32;
             loop {
-                tokio::time::sleep(Duration::from_secs(15)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let photos_enabled = s.settings.is_truthy("photos_enabled");
+                let photo_count = s.photos.count();
+                if !photos_enabled || photo_count == 0 {
+                    continue;
+                }
+                let raw_dur = s.settings.get_f64("photo_duration", 15.0);
+                let dur_sec = if raw_dur.is_finite() {
+                    raw_dur.round().clamp(5.0, 3600.0) as u64
+                } else {
+                    15
+                };
                 let now = Local::now();
                 let m = now.minute();
-                if m != last_min && m % 10 == 8 {
-                    last_min = m;
-                    s.voice.set_muted(s.settings.is_truthy("voice_muted"));
-                    let _ = s.voice.speak(
-                        "Now it's time for your Local on the 8's",
-                        SpeakTrigger::WeatherCycle,
-                        &s.settings,
-                    );
+                let sec = now.second();
+                match s.photos.mode() {
+                    DisplayMode::Photo => {
+                        let _ = s.photos.advance_if_due(Duration::from_secs(dur_sec));
+                        if m % 10 == 8 && sec < 5 && m != last_ot8_min {
+                            last_ot8_min = m;
+                            s.photos.set_mode(DisplayMode::Weather);
+                            let night = s.photos.is_night_mode();
+                            let muted = s.settings.is_truthy("voice_muted");
+                            if !night && !muted {
+                                s.voice.set_muted(false);
+                                let outcome = s.voice.speak(
+                                    "Now it's time for your Local on the 8's",
+                                    SpeakTrigger::WeatherCycle,
+                                    &s.settings,
+                                );
+                                if outcome.accepted {
+                                    let s2 = s.clone();
+                                    let gen = outcome.generation;
+                                    tokio::spawn(async move {
+                                        tokio::time::sleep(Duration::from_secs(25)).await;
+                                        s2.voice.finish(gen);
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    DisplayMode::Weather => {
+                        let elapsed = s.photos.mode_elapsed().as_secs();
+                        let min_digit = m % 10;
+                        if (elapsed > 120 && (1..=6).contains(&min_digit)) || elapsed >= 300 {
+                            info!(
+                                "On-the-8s fallback returning to PHOTO mode (elapsed={elapsed}s min_digit={min_digit})"
+                            );
+                            s.photos.set_mode(DisplayMode::Photo);
+                            let _ = s.voice.stop();
+                        }
+                    }
                 }
             }
         });

@@ -68,6 +68,7 @@
     object-fit: contain;
     display: block;
     box-shadow: 0 0 40px rgba(0, 0, 0, 0.45);
+    transition: opacity 0.45s ease;
   }
   #photo-empty {
     color: rgba(255, 255, 255, 0.45);
@@ -1272,16 +1273,36 @@
       }
     }
 
-    if (mode === 'weather' && !weatherLoaded) {
-      weatherLoaded = true;
-      fetch('/api/weather-url')
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          weatherFrame.src = d.url || '/onthe8s/index.html';
-        })
-        .catch(function () {
-          weatherFrame.src = '/onthe8s/index.html';
-        });
+    if (mode === 'weather') {
+      if (!weatherLoaded) {
+        weatherLoaded = true;
+        weatherFrame.onload = function () {
+          if (currentMode === 'weather' && weatherFrame.contentWindow) {
+            setTimeout(function () {
+              if (currentMode === 'weather' && weatherFrame.contentWindow) {
+                weatherFrame.contentWindow.postMessage({ type: 'ot8StartCycle' }, '*');
+              }
+            }, 1500);
+          }
+        };
+        fetch('/api/weather-url')
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            weatherFrame.src = d.url || '/onthe8s/index.html';
+          })
+          .catch(function () {
+            weatherFrame.src = '/onthe8s/index.html';
+          });
+      } else if (weatherFrame.contentWindow) {
+        weatherFrame.contentWindow.postMessage({ type: 'ot8StartCycle' }, '*');
+        setTimeout(function () {
+          if (currentMode === 'weather' && weatherFrame.contentWindow) {
+            weatherFrame.contentWindow.postMessage({ type: 'ot8StartCycle' }, '*');
+          }
+        }, 1500);
+      }
+    } else if (weatherLoaded && weatherFrame.contentWindow) {
+      weatherFrame.contentWindow.postMessage({ type: 'ot8PauseCycle' }, '*');
     }
 
     if (mode === 'plugin' && activePluginId) {
@@ -1326,23 +1347,32 @@
         if (st.current) {
           photoEmpty.style.display = 'none';
           if (st.current !== lastPhotoName) {
-            lastPhotoName = st.current;
-            var url = '/api/photos/file?name=' + encodeURIComponent(st.current);
-            photoBg.src = url;
-            photoFg.src = url;
-            var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-            var m = String(st.current).match(/(\d{4})[-_](\d{2})[-_](\d{2})/);
-            var pm = String(st.current).match(/^ph_(\d{13})_/);
-            if (m) {
-              photoDateBadge.textContent = months[parseInt(m[2], 10) - 1] + ' ' + parseInt(m[3], 10) + ', ' + m[1];
-              photoDateBadge.style.display = 'block';
-            } else if (pm) {
-              var pd = new Date(parseInt(pm[1], 10));
-              photoDateBadge.textContent = months[pd.getMonth()] + ' ' + pd.getDate() + ', ' + pd.getFullYear();
-              photoDateBadge.style.display = 'block';
-            } else {
-              photoDateBadge.style.display = 'none';
-            }
+            var nextName = st.current;
+            var url = '/api/photos/file?name=' + encodeURIComponent(nextName);
+            var pre = new Image();
+            pre.onload = function () {
+              lastPhotoName = nextName;
+              photoFg.style.opacity = '0';
+              setTimeout(function () {
+                photoBg.src = url;
+                photoFg.src = url;
+                photoFg.style.opacity = '1';
+              }, 160);
+              var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+              var m = String(nextName).match(/(\d{4})[-_](\d{2})[-_](\d{2})/);
+              var pm = String(nextName).match(/^ph_(\d{13})_/);
+              if (m) {
+                photoDateBadge.textContent = months[parseInt(m[2], 10) - 1] + ' ' + parseInt(m[3], 10) + ', ' + m[1];
+                photoDateBadge.style.display = 'block';
+              } else if (pm) {
+                var pd = new Date(parseInt(pm[1], 10));
+                photoDateBadge.textContent = months[pd.getMonth()] + ' ' + pd.getDate() + ', ' + pd.getFullYear();
+                photoDateBadge.style.display = 'block';
+              } else {
+                photoDateBadge.style.display = 'none';
+              }
+            };
+            pre.src = url;
           }
         } else {
           photoEmpty.style.display = 'block';
@@ -1388,7 +1418,7 @@
       return;
     }
     var clip = voiceQueue.shift();
-    voiceAudio.src = '/voice/' + clip.replace(/^\/+/, '');
+    voiceAudio.src = clip.indexOf('/') === 0 ? clip : ('/voice/' + clip.replace(/^\/+/, ''));
     voiceAudio.play().catch(function () { playNextVoice(); });
   }
   voiceAudio.addEventListener('ended', playNextVoice);
@@ -1398,9 +1428,19 @@
       .then(function (r) { return r.json(); })
       .then(function (v) {
         if (!v || v.muted || !v.active) return;
-        if (v.generation && v.generation !== playingGen && Array.isArray(v.active.clips) && v.active.clips.length > 0) {
+        if (v.generation && v.generation !== playingGen) {
+          var urls = Array.isArray(v.active.clip_urls) ? v.active.clip_urls
+            : (Array.isArray(v.active.clips) ? v.active.clips : []);
+          if (urls.length === 0) {
+            fetch('/api/voice/ack', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ generation: v.generation })
+            }).catch(function () {});
+            return;
+          }
           playingGen = v.generation;
-          voiceQueue = v.active.clips.slice();
+          voiceQueue = urls.slice();
           playNextVoice();
         }
       })
@@ -1445,6 +1485,8 @@
     var msg = ev && ev.data;
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'weatherCycleComplete') {
+      if (currentMode !== 'weather') return;
+      lastModeChangeMs = Date.now();
       fetch('/api/mode/photos', { method: 'POST' }).catch(function () {});
       showMode('photos');
     } else if (msg.type === 'openControl') {
@@ -1471,12 +1513,8 @@
   setInterval(syncModeFromServer, 5000);
   setInterval(pollVoice, 1500);
   setInterval(function () {
-    if (currentMode === 'photos') {
-      fetch('/api/photos/next', { method: 'POST' })
-        .then(refreshPhotos)
-        .catch(function () {});
-    }
-  }, 15000);
+    if (currentMode === 'photos') refreshPhotos();
+  }, 2000);
 })();
 </script>
 </body>
