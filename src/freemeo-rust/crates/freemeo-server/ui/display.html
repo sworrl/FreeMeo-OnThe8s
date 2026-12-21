@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>FreeMeo: OnThe8s</title>
 <style>
+  @font-face {
+    font-family: "Caveat";
+    src: url("/fonts/Caveat.ttf") format("truetype");
+    font-weight: 400 700;
+    font-display: swap;
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     width: 100%;
@@ -42,39 +48,148 @@
   }
   .mode-layer.active { display: block; }
 
-  /* ── Photo Mode (exact activity_main.xml) ── */
-  #layer-photos { background: #000; }
-  #photo-bg {
+  /* ── Photo Mode (dual-slot v9.5.3 transitions, frames & Ken Burns) ── */
+  #layer-photos { background: #000; perspective: 1400px; }
+  .photo-slot {
     position: absolute;
     inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    filter: blur(28px) brightness(0.62) saturate(1.1);
-    transform: scale(1.12);
+    width: 1280px;
+    height: 800px;
+    overflow: hidden;
+    opacity: 0;
+    z-index: 0;
+    pointer-events: none;
+    backface-visibility: hidden;
+  }
+  .photo-slot.active-slot { opacity: 1; z-index: 2; }
+  .photo-slot.exiting-slot { opacity: 1; z-index: 1; }
+  .photo-bg {
+    position: absolute;
+    inset: 0;
+    width: 1280px;
+    height: 800px;
+    opacity: 0.52;
+    image-rendering: auto;
     z-index: 0;
   }
-  #photo-fg-wrap {
+  .photo-fg-wrap {
     position: absolute;
     inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;
     z-index: 1;
+    padding: 0;
   }
-  #photo-fg {
+  .photo-frame {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
     max-width: 100%;
     max-height: 100%;
+    will-change: transform;
+    transform-origin: center center;
+  }
+  .photo-fg {
+    max-width: 1280px;
+    max-height: 800px;
     object-fit: contain;
     display: block;
     box-shadow: 0 0 40px rgba(0, 0, 0, 0.45);
-    transition: opacity 0.45s ease;
+  }
+  .polaroid-caption {
+    display: none;
+    font-family: "Caveat", cursive, sans-serif;
+    font-size: 32px;
+    line-height: 1.05;
+    color: #2c2824;
+    margin-top: 10px;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .tape {
+    display: none;
+    position: absolute;
+    width: 96px;
+    height: 26px;
+    background: rgba(245, 232, 185, 0.68);
+    border: 1px solid rgba(190, 175, 130, 0.45);
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
+    z-index: 4;
+    pointer-events: none;
+  }
+  .tape-tl { top: -11px; left: -24px; transform: rotate(-32deg); }
+  .tape-tr { top: -11px; right: -24px; transform: rotate(30deg); }
+
+  /* Frame style variants */
+  .photo-frame.frame-polaroid {
+    background: #f8f5ee;
+    padding: 16px 16px 14px 16px;
+    border-radius: 3px;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+  }
+  .photo-frame.frame-polaroid .photo-fg {
+    max-width: 960px;
+    max-height: 610px;
+    box-shadow: none;
+  }
+  .photo-frame.frame-polaroid .polaroid-caption { display: block; }
+
+  .photo-frame.frame-gallery {
+    background: #141418;
+    padding: 20px;
+    border: 3px solid #d4af37;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+  }
+  .photo-frame.frame-gallery .photo-fg {
+    max-width: 980px;
+    max-height: 640px;
+    box-shadow: none;
+  }
+
+  .photo-frame.frame-scrapbook {
+    background: #f2ead7;
+    padding: 14px 14px 18px 14px;
+    border: 1px solid #d8cbb0;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+  }
+  .photo-frame.frame-scrapbook .photo-fg {
+    max-width: 960px;
+    max-height: 620px;
+    box-shadow: none;
+  }
+  .photo-frame.frame-scrapbook .tape { display: block; }
+  .photo-frame.frame-scrapbook .polaroid-caption { display: block; color: #3a3127; font-size: 28px; }
+
+  .photo-frame.frame-film {
+    background: #121212;
+    padding: 22px 14px;
+    border-radius: 2px;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+    background-image:
+      repeating-linear-gradient(to right, transparent 0 22px, #2b2b2b 22px 34px, transparent 34px 52px),
+      repeating-linear-gradient(to right, transparent 0 22px, #2b2b2b 22px 34px, transparent 34px 52px);
+    background-size: 100% 10px, 100% 10px;
+    background-position: 0 6px, 0 calc(100% - 6px);
+    background-repeat: no-repeat;
+  }
+  .photo-frame.frame-film .photo-fg {
+    max-width: 1040px;
+    max-height: 650px;
+    box-shadow: none;
   }
   #photo-empty {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
     color: rgba(255, 255, 255, 0.45);
     font-size: 20px;
     letter-spacing: 1px;
-    display: none;
+    z-index: 3;
   }
   #photo-date-badge {
     position: absolute;
@@ -133,6 +248,7 @@
     border-radius: 14px;
     overflow: visible;
     z-index: 10;
+    transition: opacity 0.4s linear;
     font-family: "Roboto Condensed", "Arial Narrow", "Liberation Sans Narrow", sans-serif;
   }
   #clock-overlay.pos-top-left { top: 12px; left: 12px; right: auto; bottom: auto; }
@@ -421,11 +537,29 @@
   <div id="stage">
     <!-- Layer 1: Exact Photo Mode + Advanced Weather Clock -->
     <div id="layer-photos" class="mode-layer">
-      <img id="photo-bg" alt="">
-      <div id="photo-fg-wrap">
-        <img id="photo-fg" alt="">
-        <div id="photo-empty">No photos found</div>
+      <div id="photo-slot-a" class="photo-slot active-slot">
+        <canvas class="photo-bg" width="48" height="30"></canvas>
+        <div class="photo-fg-wrap">
+          <div class="photo-frame frame-none">
+            <div class="tape tape-tl"></div>
+            <div class="tape tape-tr"></div>
+            <img class="photo-fg" alt="">
+            <div class="polaroid-caption"></div>
+          </div>
+        </div>
       </div>
+      <div id="photo-slot-b" class="photo-slot">
+        <canvas class="photo-bg" width="48" height="30"></canvas>
+        <div class="photo-fg-wrap">
+          <div class="photo-frame frame-none">
+            <div class="tape tape-tl"></div>
+            <div class="tape tape-tr"></div>
+            <img class="photo-fg" alt="">
+            <div class="polaroid-caption"></div>
+          </div>
+        </div>
+      </div>
+      <div id="photo-empty">No photos found</div>
       <div id="photo-date-badge"></div>
       <div id="upload-receipt-indicator">
         <span id="upload-receipt-indicator-text"></span>
@@ -663,8 +797,10 @@
   var clockCanvas = document.getElementById('clock-bg-canvas');
   var sparkCanvas = document.getElementById('overlay-sparkline');
   var solarCanvas = document.getElementById('overlay-solar-arc');
-  var photoBg = document.getElementById('photo-bg');
-  var photoFg = document.getElementById('photo-fg');
+  var slotA = document.getElementById('photo-slot-a');
+  var slotB = document.getElementById('photo-slot-b');
+  var activeSlot = slotA;
+  var standbySlot = slotB;
   var photoEmpty = document.getElementById('photo-empty');
   var photoDateBadge = document.getElementById('photo-date-badge');
   var receiptEl = document.getElementById('upload-receipt-indicator');
@@ -677,16 +813,50 @@
   var moonImg = new Image();
   moonImg.src = '/images/icons/current-conditions/Clear.gif';
 
+  // Exact 15 Ken Burns presets from PhotoSlideshowView.java:238
+  var KB_PRESETS = [
+    [1.00, 1.08, -0.02, 0.00, 0.02, 0.00],
+    [1.08, 1.00, 0.02, 0.00, -0.02, 0.00],
+    [1.00, 1.06, 0.00, 0.00, 0.00, 0.00],
+    [1.06, 1.00, 0.00, 0.00, 0.00, 0.00],
+    [1.05, 1.05, -0.03, 0.00, 0.03, 0.00],
+    [1.05, 1.05, 0.03, 0.00, -0.03, 0.00],
+    [1.05, 1.05, 0.00, -0.02, 0.00, 0.02],
+    [1.05, 1.05, 0.00, 0.02, 0.00, -0.02],
+    [1.00, 1.07, -0.02, -0.01, 0.02, 0.01],
+    [1.07, 1.00, 0.02, 0.01, -0.02, -0.01],
+    [1.00, 1.06, 0.02, -0.01, -0.02, 0.01],
+    [1.06, 1.00, -0.02, 0.01, 0.02, -0.01],
+    [1.02, 1.08, 0.00, 0.00, 0.00, 0.00],
+    [1.00, 1.05, 0.00, 0.01, 0.00, -0.01],
+    [1.00, 1.08, -0.01, -0.005, 0.01, 0.005]
+  ];
+  var FRAME_STYLES = ['frame-none', 'frame-polaroid', 'frame-gallery', 'frame-scrapbook', 'frame-film', 'frame-none'];
+  var TRANSITION_NAMES = [
+    'crossfade', 'slide-left', 'slide-right', 'slide-up', 'slide-down',
+    'push-left', 'push-right', 'push-up', 'push-down',
+    'zoom-in', 'zoom-out', 'rotate-zoom', 'flip-y', 'flip-x',
+    'slide-diag-tl', 'slide-diag-br'
+  ];
+
   // ── State ──
   var currentMode = 'photos';
   var weatherLoaded = false;
   var activePluginId = null;
   var clockTimer = null;
+  var clockTickCount = 0;
+  var lastClockSec = -1;
   var receiptDismissed = false;
   var lastPhotoName = '';
   var lastModeChangeMs = 0;
   var weatherData = null;
-  var clockSettings = { opacity: 220, position: 'Top-Right', photoDurationSec: 15 };
+  var duckSmoothed = 0;
+  var lastKbIdx = -1;
+  var lastTransIdx = -1;
+  var frameIdx = 0;
+  var photoDisplayedOnce = false;
+  var transTimer = null;
+  var clockSettings = { opacity: 220, position: 'Top-Right', photoDurationSec: 15, duckingEnabled: true };
   var anim = {
     lastMs: Date.now(),
     pulsePhase: 0,
@@ -952,8 +1122,13 @@
     ctx.beginPath(); ctx.arc(head[0], head[1], 22, 0, Math.PI * 2);
     ctx.fillStyle = rgbCss(headRgb, 0.24); ctx.fill();
     var sprite = isDay ? sunImg : moonImg;
-    if (sprite.complete && sprite.naturalWidth > 0) {
-      ctx.drawImage(sprite, head[0] - 16, head[1] - 16, 32, 32);
+    if (sprite.complete && sprite.naturalWidth > 0 && sprite.naturalHeight > 0) {
+      var nw = sprite.naturalWidth;
+      var nh = sprite.naturalHeight;
+      var sc = 32 / Math.max(nw, nh);
+      var dw = nw * sc;
+      var dh = nh * sc;
+      ctx.drawImage(sprite, head[0] - dw / 2, head[1] - dh / 2, dw, dh);
     }
   }
 
@@ -1085,31 +1260,65 @@
     ctx.fillText(formatShortMin(ssMin), x2 - 2, h - 1);
   }
 
+  function computeClockOverlapFraction() {
+    if (!activeSlot) return 0;
+    var fgEl = activeSlot.querySelector('.photo-frame');
+    if (!fgEl) return 0;
+    var cr = clockOverlay.getBoundingClientRect();
+    var pr = fgEl.getBoundingClientRect();
+    var clockArea = cr.width * cr.height;
+    if (clockArea <= 1 || pr.width <= 1 || pr.height <= 1) return 0;
+    var x0 = Math.max(cr.left, pr.left);
+    var y0 = Math.max(cr.top, pr.top);
+    var x1 = Math.min(cr.right, pr.right);
+    var y1 = Math.min(cr.bottom, pr.bottom);
+    if (x1 <= x0 || y1 <= y0) return 0;
+    return clamp(((x1 - x0) * (y1 - y0)) / clockArea, 0, 1);
+  }
+
   function applyClockTick() {
     if (currentMode !== 'photos') return;
     var now = new Date();
     var tMs = now.getTime();
-    var timeEl = document.getElementById('overlay-time');
-    var dayEl = document.getElementById('overlay-day');
-    var dateEl = document.getElementById('overlay-date');
-    var locEl = document.getElementById('overlay-location');
-    var condEl = document.getElementById('overlay-cond');
-    var moonLabelEl = document.getElementById('overlay-moon-label');
+    var sec = now.getSeconds();
+    clockTickCount += 1;
 
-    timeEl.textContent = pad2(now.getHours()) + ':' + pad2(now.getMinutes()) + ':' + pad2(now.getSeconds());
-    timeEl.style.color = rgbCss(applyShimmer(getThemeColor(now, 0), tMs));
+    if (sec !== lastClockSec) {
+      lastClockSec = sec;
+      var timeEl = document.getElementById('overlay-time');
+      var dayEl = document.getElementById('overlay-day');
+      var dateEl = document.getElementById('overlay-date');
+      var locEl = document.getElementById('overlay-location');
+      var condEl = document.getElementById('overlay-cond');
+      var moonLabelEl = document.getElementById('overlay-moon-label');
 
-    var days = ['SUNDAY','MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY'];
-    var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-    dayEl.textContent = days[now.getDay()];
-    dayEl.style.color = rgbCss(brighten(getThemeColor(now, 4), 1.1));
-    dateEl.textContent = months[now.getMonth()] + ' ' + now.getDate() + ', ' + now.getFullYear();
-    dateEl.style.color = rgbCss(getThemeColor(now, 8));
-    locEl.style.color = rgbCss(brighten(getThemeColor(now, 12), 0.7));
-    condEl.style.color = rgbCss(getThemeColor(now, 6));
-    moonLabelEl.textContent = moonPhaseName(now);
-    moonLabelEl.style.color = rgbCss(brighten(getThemeColor(now, 16), 0.9));
-    document.getElementById('overlay-moon').style.display = 'flex';
+      timeEl.textContent = pad2(now.getHours()) + ':' + pad2(now.getMinutes()) + ':' + pad2(sec);
+      timeEl.style.color = rgbCss(applyShimmer(getThemeColor(now, 0), tMs));
+
+      var days = ['SUNDAY','MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY'];
+      var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+      dayEl.textContent = days[now.getDay()];
+      dayEl.style.color = rgbCss(brighten(getThemeColor(now, 4), 1.1));
+      dateEl.textContent = months[now.getMonth()] + ' ' + now.getDate() + ', ' + now.getFullYear();
+      dateEl.style.color = rgbCss(getThemeColor(now, 8));
+      locEl.style.color = rgbCss(brighten(getThemeColor(now, 12), 0.7));
+      condEl.style.color = rgbCss(getThemeColor(now, 6));
+      moonLabelEl.textContent = moonPhaseName(now);
+      moonLabelEl.style.color = rgbCss(brighten(getThemeColor(now, 16), 0.9));
+      document.getElementById('overlay-moon').style.display = 'flex';
+    }
+
+    // Exact v9.5.3 PhotoFrameController.java:945-946 image ducking (sampled at 2 Hz)
+    if (clockTickCount % 2 === 0) {
+      if (clockSettings.duckingEnabled) {
+        var overlap = computeClockOverlapFraction();
+        duckSmoothed = duckSmoothed * 0.75 + overlap * 0.25;
+        clockOverlay.style.opacity = String(clamp(1.0 - duckSmoothed * 0.8, 0.2, 1.0));
+      } else {
+        duckSmoothed = 0;
+        clockOverlay.style.opacity = '1';
+      }
+    }
 
     drawClockBackground(now);
   }
@@ -1263,7 +1472,7 @@
     if (mode === 'photos') {
       if (!clockTimer) {
         applyClockTick();
-        clockTimer = setInterval(applyClockTick, 100);
+        clockTimer = setInterval(applyClockTick, 250);
       }
       refreshPhotos();
     } else {
@@ -1326,6 +1535,7 @@
         }
         clockSettings.position = s.clock_position || 'Top-Right';
         clockSettings.photoDurationSec = Math.max(5, parseInt(s.photo_duration || '15', 10) || 15);
+        clockSettings.duckingEnabled = (String(s.clock_ducking_enabled || 'true').toLowerCase() !== 'false');
         applyClockPosition(clockSettings.position);
       })
       .catch(function () {});
@@ -1340,6 +1550,96 @@
       .catch(function () {});
   }
 
+  function formatPhotoDate(name) {
+    var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    var m = String(name).match(/(\d{4})[-_](\d{2})[-_](\d{2})/);
+    var pm = String(name).match(/^ph_(\d{13})_/);
+    if (m) return months[parseInt(m[2], 10) - 1] + ' ' + parseInt(m[3], 10) + ', ' + m[1];
+    if (pm) {
+      var pd = new Date(parseInt(pm[1], 10));
+      return months[pd.getMonth()] + ' ' + pd.getDate() + ', ' + pd.getFullYear();
+    }
+    return '';
+  }
+
+  function pickNonRepeat(len, lastIdx) {
+    if (len <= 1) return 0;
+    var idx = Math.floor(Math.random() * len);
+    if (idx === lastIdx) idx = (idx + 1) % len;
+    return idx;
+  }
+
+  function startKenBurns(frameEl, tiltDeg) {
+    var kbIdx = pickNonRepeat(KB_PRESETS.length, lastKbIdx);
+    lastKbIdx = kbIdx;
+    var p = KB_PRESETS[kbIdx];
+    var dur = Math.max(5, clockSettings.photoDurationSec);
+    var r = tiltDeg ? (' rotate(' + tiltDeg.toFixed(2) + 'deg)') : '';
+    var sx = (p[2] * 1280).toFixed(1), sy = (p[3] * 800).toFixed(1);
+    var ex = (p[4] * 1280).toFixed(1), ey = (p[5] * 800).toFixed(1);
+    frameEl.style.transition = 'none';
+    frameEl.style.transform = 'translate3d(' + sx + 'px,' + sy + 'px,0) scale(' + p[0] + ')' + r;
+    void frameEl.offsetWidth;
+    frameEl.style.transition = 'transform ' + dur + 's linear';
+    frameEl.style.transform = 'translate3d(' + ex + 'px,' + ey + 'px,0) scale(' + p[1] + ')' + r;
+  }
+
+  function runTransition(inSlot, outSlot, transName) {
+    var durMs = 900;
+    var ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
+    if (transTimer) { clearTimeout(transTimer); transTimer = null; }
+    inSlot.style.willChange = 'transform, opacity';
+    outSlot.style.willChange = 'transform, opacity';
+    inSlot.style.transition = 'none';
+    outSlot.style.transition = 'none';
+    inSlot.style.transform = 'translate3d(0,0,0)';
+    outSlot.style.transform = 'translate3d(0,0,0)';
+    inSlot.style.opacity = '1';
+    outSlot.style.opacity = '1';
+    inSlot.className = 'photo-slot active-slot';
+    outSlot.className = 'photo-slot exiting-slot';
+
+    var outTarget = '';
+    if (transName === 'slide-left') { inSlot.style.transform = 'translate3d(1280px,0,0)'; }
+    else if (transName === 'slide-right') { inSlot.style.transform = 'translate3d(-1280px,0,0)'; }
+    else if (transName === 'slide-up') { inSlot.style.transform = 'translate3d(0,800px,0)'; }
+    else if (transName === 'slide-down') { inSlot.style.transform = 'translate3d(0,-800px,0)'; }
+    else if (transName === 'push-left') { inSlot.style.transform = 'translate3d(1280px,0,0)'; outTarget = 'translate3d(-1280px,0,0)'; }
+    else if (transName === 'push-right') { inSlot.style.transform = 'translate3d(-1280px,0,0)'; outTarget = 'translate3d(1280px,0,0)'; }
+    else if (transName === 'push-up') { inSlot.style.transform = 'translate3d(0,800px,0)'; outTarget = 'translate3d(0,-800px,0)'; }
+    else if (transName === 'push-down') { inSlot.style.transform = 'translate3d(0,-800px,0)'; outTarget = 'translate3d(0,800px,0)'; }
+    else if (transName === 'zoom-in') { inSlot.style.transform = 'scale(0.62)'; inSlot.style.opacity = '0'; }
+    else if (transName === 'zoom-out') { inSlot.style.transform = 'scale(1.38)'; inSlot.style.opacity = '0'; }
+    else if (transName === 'rotate-zoom') { inSlot.style.transform = 'scale(0.7) rotate(-8deg)'; inSlot.style.opacity = '0'; }
+    else if (transName === 'flip-y') { inSlot.style.transform = 'rotateY(90deg)'; inSlot.style.opacity = '0'; }
+    else if (transName === 'flip-x') { inSlot.style.transform = 'rotateX(90deg)'; inSlot.style.opacity = '0'; }
+    else if (transName === 'slide-diag-tl') { inSlot.style.transform = 'translate3d(-1280px,-800px,0)'; }
+    else if (transName === 'slide-diag-br') { inSlot.style.transform = 'translate3d(1280px,800px,0)'; }
+    else { inSlot.style.opacity = '0'; }
+
+    void inSlot.offsetWidth;
+    var prop = 'transform ' + durMs + 'ms ' + ease + ', opacity ' + durMs + 'ms ease';
+    inSlot.style.transition = prop;
+    outSlot.style.transition = prop;
+    inSlot.style.transform = 'translate3d(0,0,0) scale(1) rotate(0deg)';
+    inSlot.style.opacity = '1';
+    if (outTarget) {
+      outSlot.style.transform = outTarget;
+    } else if (transName === 'crossfade' || transName === 'zoom-in' || transName === 'zoom-out' || transName === 'rotate-zoom' || transName === 'flip-y' || transName === 'flip-x') {
+      outSlot.style.opacity = '0';
+    }
+
+    transTimer = setTimeout(function () {
+      outSlot.className = 'photo-slot';
+      outSlot.style.transition = 'none';
+      outSlot.style.opacity = '0';
+      outSlot.style.transform = 'none';
+      outSlot.style.willChange = 'auto';
+      inSlot.style.willChange = 'auto';
+      transTimer = null;
+    }, durMs + 60);
+  }
+
   function refreshPhotos() {
     fetch('/api/photos/status')
       .then(function (r) { return r.json(); })
@@ -1352,30 +1652,56 @@
             var pre = new Image();
             pre.onload = function () {
               lastPhotoName = nextName;
-              photoFg.style.opacity = '0';
-              setTimeout(function () {
-                photoBg.src = url;
-                photoFg.src = url;
-                photoFg.style.opacity = '1';
-              }, 160);
-              var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-              var m = String(nextName).match(/(\d{4})[-_](\d{2})[-_](\d{2})/);
-              var pm = String(nextName).match(/^ph_(\d{13})_/);
-              if (m) {
-                photoDateBadge.textContent = months[parseInt(m[2], 10) - 1] + ' ' + parseInt(m[3], 10) + ', ' + m[1];
-                photoDateBadge.style.display = 'block';
-              } else if (pm) {
-                var pd = new Date(parseInt(pm[1], 10));
-                photoDateBadge.textContent = months[pd.getMonth()] + ' ' + pd.getDate() + ', ' + pd.getFullYear();
+              var inSlot = photoDisplayedOnce ? standbySlot : activeSlot;
+              var outSlot = photoDisplayedOnce ? activeSlot : standbySlot;
+              var bg = inSlot.querySelector('.photo-bg');
+              var frame = inSlot.querySelector('.photo-frame');
+              var fg = inSlot.querySelector('.photo-fg');
+              var cap = inSlot.querySelector('.polaroid-caption');
+              var dateStr = formatPhotoDate(nextName);
+
+              var styleClass = FRAME_STYLES[frameIdx % FRAME_STYLES.length];
+              frameIdx += 1;
+              frame.className = 'photo-frame ' + styleClass;
+              var bgCtx = bg.getContext('2d');
+              if (bgCtx) {
+                bgCtx.imageSmoothingEnabled = true;
+                bgCtx.clearRect(0, 0, 48, 30);
+                bgCtx.drawImage(pre, 0, 0, 48, 30);
+              }
+              fg.src = url;
+              cap.textContent = dateStr;
+
+              var tilt = (styleClass === 'frame-polaroid' || styleClass === 'frame-scrapbook')
+                ? ((Math.random() * 5) - 2.5)
+                : 0;
+              startKenBurns(frame, tilt);
+
+              if (styleClass === 'frame-none' && dateStr) {
+                photoDateBadge.textContent = dateStr;
                 photoDateBadge.style.display = 'block';
               } else {
                 photoDateBadge.style.display = 'none';
+              }
+
+              if (photoDisplayedOnce) {
+                var ti = pickNonRepeat(TRANSITION_NAMES.length, lastTransIdx);
+                lastTransIdx = ti;
+                runTransition(inSlot, outSlot, TRANSITION_NAMES[ti]);
+                standbySlot = outSlot;
+                activeSlot = inSlot;
+              } else {
+                photoDisplayedOnce = true;
+                inSlot.className = 'photo-slot active-slot';
+                inSlot.style.opacity = '1';
+                outSlot.className = 'photo-slot';
+                outSlot.style.opacity = '0';
               }
             };
             pre.src = url;
           }
         } else {
-          photoEmpty.style.display = 'block';
+          photoEmpty.style.display = 'flex';
           photoDateBadge.style.display = 'none';
         }
         if (!receiptDismissed && st.count > 0) {
