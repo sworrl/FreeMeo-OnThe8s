@@ -5,13 +5,16 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 import java.io.File
 import java.net.HttpURLConnection
@@ -19,17 +22,54 @@ import java.net.URL
 
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
+    private lateinit var clockView: ClockOverlayView
     private val mainHandler = Handler(Looper.getMainLooper())
     private var showingControl = false
     private var longPressDown = false
+    @Volatile private var pollingActive = true
+    @Volatile private var lastMode = "photos"
+
+    private inner class AndroidClockBridge {
+        @JavascriptInterface
+        fun setMode(mode: String) {
+            val normalized = mode.lowercase()
+            lastMode = normalized
+            mainHandler.post {
+                syncClockVisibility()
+            }
+        }
+
+        @JavascriptInterface
+        fun setOverlap(frac: Float) {
+            if (::clockView.isInitialized) {
+                clockView.setTargetOverlap(frac)
+            }
+        }
+    }
+
+    private fun syncClockVisibility() {
+        if (!::clockView.isInitialized) return
+        val shouldShow = !showingControl && lastMode == "photos"
+        clockView.visibility = if (shouldShow) View.VISIBLE else View.GONE
+    }
+
+    private val redrawPump = object : Runnable {
+        override fun run() {
+            if (::webView.isInitialized && webView.visibility == View.VISIBLE && webView.isAttachedToWindow) {
+                webView.postInvalidateOnAnimation()
+            }
+            mainHandler.postDelayed(this, 33L)
+        }
+    }
 
     private val openControlRunnable = Runnable {
         if (longPressDown) {
             showingControl = !showingControl
+            syncClockVisibility()
             val url = if (showingControl) {
                 "http://127.0.0.1:8088/control"
             } else {
-                "http://127.0.0.1:8089/"
+                "http://127.0.0.1:8089/?nativeClock=1"
             }
             webView.loadUrl(url)
         }
@@ -41,11 +81,34 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyImmersiveMode()
 
+        val root = FrameLayout(this)
+        root.setBackgroundColor(0xFF000000.toInt())
+
         webView = WebView(this)
-        setContentView(webView)
+        root.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+
+        clockView = ClockOverlayView(this)
+        clockView.visibility = View.GONE
+        val clockLp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END,
+        )
+        root.addView(clockView, clockLp)
+
+        setContentView(root)
         webView.setBackgroundColor(0xFF000000.toInt())
+        webView.setLayerType(View.LAYER_TYPE_NONE, null)
+        webView.addJavascriptInterface(AndroidClockBridge(), "AndroidClock")
         webView.webChromeClient = WebChromeClient()
         webView.webViewClient = WebViewClient()
+        mainHandler.post(redrawPump)
 
         val ws = webView.settings
         ws.javaScriptEnabled = true
@@ -55,7 +118,7 @@ class MainActivity : AppCompatActivity() {
         ws.useWideViewPort = true
         ws.allowFileAccess = true
         ws.allowContentAccess = true
-        ws.cacheMode = WebSettings.LOAD_DEFAULT
+        ws.cacheMode = WebSettings.LOAD_NO_CACHE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             ws.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         }
@@ -75,9 +138,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         Thread {
-            val uiVersionCode = 965
+            val uiVersionCode = 969
             val voiceVersionCode = 961
             val assetsDir = AssetExtractor.ensureUiAssetsExtracted(this, uiVersionCode)
+            clockView.setAssetsDir(assetsDir)
             val dataDir = File(filesDir, "rust_data").apply { mkdirs() }
             migrateLegacyPluginHistory(dataDir)
 
@@ -93,9 +157,13 @@ class MainActivity : AppCompatActivity() {
             )
 
             waitForDisplayServer(attempts = 40)
+            fetchClockDataOnce()
             mainHandler.post {
-                webView.loadUrl("http://127.0.0.1:8089/")
+                webView.clearCache(true)
+                webView.loadUrl("http://127.0.0.1:8089/?nativeClock=1")
             }
+
+            startClockDataPoller()
 
             // Extract 2,755 voice MP3s in background once per voiceVersionCode, then rescan.
             Thread {
@@ -103,6 +171,51 @@ class MainActivity : AppCompatActivity() {
                 triggerVoiceRescan()
             }.start()
         }.start()
+    }
+
+    private fun startClockDataPoller() {
+        val t = Thread {
+            while (pollingActive) {
+                try {
+                    Thread.sleep(15_000L)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
+                if (!pollingActive) return@Thread
+                fetchClockDataOnce()
+            }
+        }
+        t.isDaemon = true
+        t.name = "ClockDataPoller"
+        t.start()
+    }
+
+    private fun fetchClockDataOnce() {
+        fetchJson("http://127.0.0.1:8088/api/settings/get")?.let {
+            clockView.updateFromSettingsJson(it)
+        }
+        fetchJson("http://127.0.0.1:8088/api/weather")?.let {
+            clockView.updateFromWeatherJson(it)
+        }
+    }
+
+    private fun fetchJson(urlStr: String): String? {
+        return try {
+            val conn = URL(urlStr).openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 2000
+            conn.readTimeout = 4000
+            val code = conn.responseCode
+            val body = if (code in 200..299) {
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } else {
+                null
+            }
+            conn.disconnect()
+            body
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun triggerVoiceRescan() {
@@ -190,10 +303,32 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         applyImmersiveMode()
+        if (::webView.isInitialized) {
+            webView.resumeTimers()
+            webView.onResume()
+        }
+        syncClockVisibility()
+        if (::clockView.isInitialized && clockView.visibility == View.VISIBLE) {
+            clockView.startLoop()
+        }
+        mainHandler.removeCallbacks(redrawPump)
+        mainHandler.post(redrawPump)
+    }
+
+    override fun onPause() {
+        if (::clockView.isInitialized) {
+            clockView.stopLoop()
+        }
+        super.onPause()
     }
 
     override fun onDestroy() {
+        pollingActive = false
+        mainHandler.removeCallbacks(redrawPump)
         mainHandler.removeCallbacks(openControlRunnable)
+        if (::clockView.isInitialized) {
+            clockView.stopLoop()
+        }
         webView.destroy()
         RustCore.nativeStop()
         super.onDestroy()

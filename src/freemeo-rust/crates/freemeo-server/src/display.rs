@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use axum::response::Html;
+use axum::http::header;
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use tower_http::cors::{Any, CorsLayer};
@@ -25,6 +26,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .layer(cors)
 }
 
-pub async fn display_index() -> Html<&'static str> {
-    Html(DISPLAY_HTML)
+pub async fn display_index() -> Response {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Html(DISPLAY_HTML),
+    )
+        .into_response()
 }

@@ -49,7 +49,7 @@
   .mode-layer.active { display: block; }
 
   /* ── Photo Mode (dual-slot v9.5.3 transitions, frames & Ken Burns) ── */
-  #layer-photos { background: #000; perspective: 1400px; }
+  #layer-photos { background: #000; }
   .photo-slot {
     position: absolute;
     inset: 0;
@@ -782,7 +782,7 @@
   var stageEl = document.getElementById('stage');
   function fitStage() {
     var s = Math.min(window.innerWidth / 1280, window.innerHeight / 800);
-    stageEl.style.transform = 'scale(' + s + ')';
+    stageEl.style.transform = Math.abs(s - 1) < 0.002 ? 'none' : ('scale(' + s + ')');
   }
   window.addEventListener('resize', fitStage);
   fitStage();
@@ -794,6 +794,7 @@
   var weatherFrame = document.getElementById('weather-frame');
   var pluginFrame = document.getElementById('plugin-frame');
   var clockOverlay = document.getElementById('clock-overlay');
+  var clockContentEl = document.getElementById('clock-content');
   var clockCanvas = document.getElementById('clock-bg-canvas');
   var sparkCanvas = document.getElementById('overlay-sparkline');
   var solarCanvas = document.getElementById('overlay-solar-arc');
@@ -843,11 +844,24 @@
   var currentMode = 'photos';
   var weatherLoaded = false;
   var activePluginId = null;
+  var useNativeClock = window.location.search.indexOf('nativeClock=1') >= 0 || !!window.AndroidClock;
+  var overlapTimer = null;
+  if (useNativeClock && clockOverlay) {
+    clockOverlay.style.display = 'none';
+  }
   var clockTimer = null;
+  var clockRafId = null;
+  var lastClockFrameMs = 0;
   var clockTickCount = 0;
   var lastClockSec = -1;
+  var clockStaticCanvas = document.createElement('canvas');
+  var clockStaticKey = '';
+  var clockPerim = null;
+  var clockPerimW = 0;
+  var clockPerimH = 0;
   var receiptDismissed = false;
   var lastPhotoName = '';
+  var loadingPhotoName = '';
   var lastModeChangeMs = 0;
   var weatherData = null;
   var duckSmoothed = 0;
@@ -1030,9 +1044,10 @@
       clockCanvas.height = ch;
       clockCanvas.style.width = cw + 'px';
       clockCanvas.style.height = ch + 'px';
+      clockStaticKey = '';
     }
     var ctx = clockCanvas.getContext('2d');
-    ctx.clearRect(0, 0, cw, ch);
+    if (!ctx) return;
 
     var tMs = now.getTime();
     var dt = clamp((tMs - anim.lastMs) / 1000.0, 0, 0.25);
@@ -1045,28 +1060,76 @@
     var hueSin = Math.sin(anim.huePhase);
     var pSin = Math.sin(anim.pulsePhase);
     var opacity = clamp(clockSettings.opacity, 128, 255) / 255.0;
-
-    var fr = clamp(Math.round(clamp(8 + 4 * hueSin, 2, 16) * pulse), 0, 255);
-    var fg = clamp(Math.round(clamp(16 - 6 * hueSin, 6, 28) * pulse), 0, 255);
-    var fb = clamp(Math.round(clamp(64 + 12 * hueSin, 40, 80) * pulse), 0, 255);
-
-    traceRoundRect(ctx, pad, pad, w, h, 14);
-    ctx.fillStyle = 'rgba(' + fr + ',' + fg + ',' + fb + ',' + opacity + ')';
-    ctx.fill();
-
     var accent = getThemeColor(now, 14);
-    ctx.save();
-    traceRoundRect(ctx, pad, pad, w, h, 14);
-    ctx.clip();
-    ctx.translate(pad, pad);
-    drawDayPattern(ctx, now.getDay(), w, h, accent, clamp(20 * pulse, 10, 35) / 255.0);
-    ctx.restore();
+    var srMin = (weatherData && weatherData.sunrise_min > 0) ? weatherData.sunrise_min : 360;
+    var ssMin = (weatherData && weatherData.sunset_min > 0) ? weatherData.sunset_min : 1080;
+    var curMin = now.getHours() * 60 + now.getMinutes();
+    var isDay = curMin >= srMin && curMin <= ssMin;
 
-    // Double glowing border (exact ClockOverlayDrawable.java)
-    traceRoundRect(ctx, pad + 7, pad + 7, w - 14, h - 14, 7);
-    ctx.strokeStyle = rgbCss(accent, clamp(55 + 25 * pSin, 28, 80) / 255.0);
-    ctx.lineWidth = 14;
-    ctx.stroke();
+    if (!clockPerim || clockPerimW !== w || clockPerimH !== h) {
+      clockPerim = buildPerimeter(pad + 2.5, pad + 2.5, w - 5, h - 5, 11.5);
+      clockPerimW = w;
+      clockPerimH = h;
+    }
+
+    // Rebuild static base + day pattern + bg ring + 24h day/night trail once per minute
+    var staticKey = cw + 'x' + ch + ':' + now.getDay() + ':' + curMin + ':' + srMin + ':' + ssMin + ':' + Math.round(opacity * 100);
+    if (staticKey !== clockStaticKey) {
+      clockStaticKey = staticKey;
+      clockStaticCanvas.width = cw;
+      clockStaticCanvas.height = ch;
+      var sctx = clockStaticCanvas.getContext('2d');
+      if (sctx) {
+        var fr = clamp(Math.round(clamp(8 + 4 * hueSin, 2, 16) * pulse), 0, 255);
+        var fg = clamp(Math.round(clamp(16 - 6 * hueSin, 6, 28) * pulse), 0, 255);
+        var fb = clamp(Math.round(clamp(64 + 12 * hueSin, 40, 80) * pulse), 0, 255);
+        traceRoundRect(sctx, pad, pad, w, h, 14);
+        sctx.fillStyle = 'rgba(' + fr + ',' + fg + ',' + fb + ',' + opacity + ')';
+        sctx.fill();
+
+        sctx.save();
+        traceRoundRect(sctx, pad, pad, w, h, 14);
+        sctx.clip();
+        sctx.translate(pad, pad);
+        drawDayPattern(sctx, now.getDay(), w, h, accent, 20 / 255.0);
+        sctx.restore();
+
+        // Subtle outer glow
+        traceRoundRect(sctx, pad + 7, pad + 7, w - 14, h - 14, 7);
+        sctx.strokeStyle = rgbCss(accent, 45 / 255.0);
+        sctx.lineWidth = 14;
+        sctx.stroke();
+
+        // Background ring
+        traceRoundRect(sctx, pad + 2.5, pad + 2.5, w - 5, h - 5, 11.5);
+        sctx.strokeStyle = 'rgba(180,180,180,0.11)';
+        sctx.lineWidth = 3;
+        sctx.stroke();
+
+        var minToLen = function (m) { return (m / 1440.0) * clockPerim.total; };
+        var dCurStatic = minToLen(curMin);
+        if (curMin > 0) {
+          var dMorningEnd = Math.min(minToLen(srMin), dCurStatic);
+          strokePerimSegment(sctx, clockPerim, 0, dMorningEnd, 'rgba(90,120,220,0.16)', 16);
+          strokePerimSegment(sctx, clockPerim, 0, dMorningEnd, 'rgba(90,120,220,0.70)', 7);
+        }
+        if (curMin > srMin) {
+          var dDayStart = minToLen(srMin);
+          var dDayEnd = Math.min(minToLen(ssMin), dCurStatic);
+          strokePerimSegment(sctx, clockPerim, dDayStart, dDayEnd, 'rgba(255,195,50,0.20)', 16);
+          strokePerimSegment(sctx, clockPerim, dDayStart, dDayEnd, 'rgba(255,195,50,0.78)', 7);
+        }
+        if (curMin > ssMin) {
+          var dNightStart = minToLen(ssMin);
+          strokePerimSegment(sctx, clockPerim, dNightStart, dCurStatic, 'rgba(90,120,220,0.16)', 16);
+          strokePerimSegment(sctx, clockPerim, dNightStart, dCurStatic, 'rgba(90,120,220,0.70)', 7);
+        }
+      }
+    }
+
+    // Dynamic frame: 1 fast blit + pulsing inner border + moving shimmer + sun/moon head
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.drawImage(clockStaticCanvas, 0, 0);
 
     var innerBorder = [
       clamp(Math.round(accent[0] * 0.7 + 40.8), 0, 255),
@@ -1078,44 +1141,14 @@
     ctx.lineWidth = 5;
     ctx.stroke();
 
-    // Background ring
-    traceRoundRect(ctx, pad + 2.5, pad + 2.5, w - 5, h - 5, 11.5);
-    ctx.strokeStyle = 'rgba(180,180,180,0.11)';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-
-    // Shimmer + 24h day/night trail starting at top-center
-    var perim = buildPerimeter(pad + 2.5, pad + 2.5, w - 5, h - 5, 11.5);
-    var shStart = (anim.shimmerPhase / (Math.PI * 2)) * perim.total;
-    var shLen = perim.total * 0.10;
-    strokePerimSegment(ctx, perim, shStart, shStart + shLen, rgbCss(accent, 50 / 255.0), 14);
+    var shStart = (anim.shimmerPhase / (Math.PI * 2)) * clockPerim.total;
+    var shLen = clockPerim.total * 0.10;
+    strokePerimSegment(ctx, clockPerim, shStart, shStart + shLen, rgbCss(accent, 50 / 255.0), 14);
     var shBright = [Math.min(accent[0] + 70, 255), Math.min(accent[1] + 40, 255), Math.min(accent[2] + 10, 255)];
-    strokePerimSegment(ctx, perim, shStart, shStart + shLen, rgbCss(shBright, clamp(170 + 40 * pSin, 120, 210) / 255.0), 7);
+    strokePerimSegment(ctx, clockPerim, shStart, shStart + shLen, rgbCss(shBright, clamp(170 + 40 * pSin, 120, 210) / 255.0), 7);
 
-    var srMin = (weatherData && weatherData.sunrise_min > 0) ? weatherData.sunrise_min : 360;
-    var ssMin = (weatherData && weatherData.sunset_min > 0) ? weatherData.sunset_min : 1080;
-    var curMin = now.getHours() * 60 + now.getMinutes();
-    var isDay = curMin >= srMin && curMin <= ssMin;
-    var minToLen = function (m) { return (m / 1440.0) * perim.total; };
-    var dCur = minToLen(curMin);
-    if (curMin > 0) {
-      var dMorningEnd = Math.min(minToLen(srMin), dCur);
-      strokePerimSegment(ctx, perim, 0, dMorningEnd, 'rgba(90,120,220,0.16)', 16);
-      strokePerimSegment(ctx, perim, 0, dMorningEnd, 'rgba(90,120,220,0.70)', 7);
-    }
-    if (curMin > srMin) {
-      var dDayStart = minToLen(srMin);
-      var dDayEnd = Math.min(minToLen(ssMin), dCur);
-      strokePerimSegment(ctx, perim, dDayStart, dDayEnd, 'rgba(255,195,50,0.20)', 16);
-      strokePerimSegment(ctx, perim, dDayStart, dDayEnd, 'rgba(255,195,50,0.78)', 7);
-    }
-    if (curMin > ssMin) {
-      var dNightStart = minToLen(ssMin);
-      strokePerimSegment(ctx, perim, dNightStart, dCur, 'rgba(90,120,220,0.16)', 16);
-      strokePerimSegment(ctx, perim, dNightStart, dCur, 'rgba(90,120,220,0.70)', 7);
-    }
-
-    var head = perimeterPoint(perim, dCur);
+    var dCur = (curMin / 1440.0) * clockPerim.total;
+    var head = perimeterPoint(clockPerim, dCur);
     var headRgb = isDay ? [255, 195, 50] : [90, 120, 220];
     ctx.beginPath(); ctx.arc(head[0], head[1], 30, 0, Math.PI * 2);
     ctx.fillStyle = rgbCss(headRgb, 0.12); ctx.fill();
@@ -1276,16 +1309,46 @@
     return clamp(((x1 - x0) * (y1 - y0)) / clockArea, 0, 1);
   }
 
+  function computeNativeCornerOverlap() {
+    if (!activeSlot) return 0;
+    var fgEl = activeSlot.querySelector('.photo-frame');
+    if (!fgEl) return 0;
+    var pr = fgEl.getBoundingClientRect();
+    var sr = stageEl.getBoundingClientRect();
+    if (sr.width <= 1 || sr.height <= 1 || pr.width <= 1 || pr.height <= 1) return 0;
+    var sx = sr.width / 1280;
+    var sy = sr.height / 800;
+    var cw = 260 * sx;
+    var ch = 430 * sy;
+    var padX = 16 * sx;
+    var padY = 16 * sy;
+    var pos = String(clockSettings.position || 'Top-Right').toLowerCase();
+    var cl = (pos === 'top-left' || pos === 'bottom-left') ? (sr.left + padX) : (sr.right - padX - cw);
+    var ct = (pos === 'bottom-left' || pos === 'bottom-right') ? (sr.bottom - padY - ch) : (sr.top + padY);
+    var cr = cl + cw;
+    var cb = ct + ch;
+    var clockArea = cw * ch;
+    if (clockArea <= 1) return 0;
+    var x0 = Math.max(cl, pr.left);
+    var y0 = Math.max(ct, pr.top);
+    var x1 = Math.min(cr, pr.right);
+    var y1 = Math.min(cb, pr.bottom);
+    if (x1 <= x0 || y1 <= y0) return 0;
+    return clamp(((x1 - x0) * (y1 - y0)) / clockArea, 0, 1);
+  }
+
   function applyClockTick() {
-    if (currentMode !== 'photos') return;
+    if (useNativeClock || currentMode !== 'photos') return;
     var now = new Date();
     var tMs = now.getTime();
     var sec = now.getSeconds();
     clockTickCount += 1;
 
+    var timeEl = document.getElementById('overlay-time');
+    timeEl.style.color = rgbCss(applyShimmer(getThemeColor(now, 0), tMs));
+
     if (sec !== lastClockSec) {
       lastClockSec = sec;
-      var timeEl = document.getElementById('overlay-time');
       var dayEl = document.getElementById('overlay-day');
       var dateEl = document.getElementById('overlay-date');
       var locEl = document.getElementById('overlay-location');
@@ -1293,7 +1356,6 @@
       var moonLabelEl = document.getElementById('overlay-moon-label');
 
       timeEl.textContent = pad2(now.getHours()) + ':' + pad2(now.getMinutes()) + ':' + pad2(sec);
-      timeEl.style.color = rgbCss(applyShimmer(getThemeColor(now, 0), tMs));
 
       var days = ['SUNDAY','MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY'];
       var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -1308,8 +1370,8 @@
       document.getElementById('overlay-moon').style.display = 'flex';
     }
 
-    // Exact v9.5.3 PhotoFrameController.java:945-946 image ducking (sampled at 2 Hz)
-    if (clockTickCount % 2 === 0) {
+    // Exact v9.5.3 PhotoFrameController.java:945-946 image ducking (sampled at ~2 Hz)
+    if (clockTickCount % 9 === 0) {
       if (clockSettings.duckingEnabled) {
         var overlap = computeClockOverlapFraction();
         duckSmoothed = duckSmoothed * 0.75 + overlap * 0.25;
@@ -1321,6 +1383,15 @@
     }
 
     drawClockBackground(now);
+    // Force Mali-400 / Bromite 95 tile re-upload every tick with an invisible paint nudge.
+    clockOverlay.style.transform = (clockTickCount & 1) ? 'translate3d(0, 0.02px, 0)' : 'translate3d(0, 0px, 0)';
+    if (clockContentEl) clockContentEl.style.opacity = (clockTickCount & 1) ? '0.998' : '1';
+  }
+
+  function safeClockTick() {
+    try {
+      applyClockTick();
+    } catch (_) {}
   }
 
   function applyWeatherToClock(w) {
@@ -1469,13 +1540,35 @@
     layerPlugin.classList.toggle('active', mode === 'plugin');
     setActiveButton();
 
-    if (mode === 'photos') {
+    if (useNativeClock) {
+      if (window.AndroidClock && typeof window.AndroidClock.setMode === 'function') {
+        try { window.AndroidClock.setMode(mode); } catch (_) {}
+      }
+      if (mode === 'photos') {
+        if (!overlapTimer) {
+          overlapTimer = setInterval(function () {
+            if (currentMode === 'photos' && window.AndroidClock && typeof window.AndroidClock.setOverlap === 'function') {
+              try { window.AndroidClock.setOverlap(computeNativeCornerOverlap()); } catch (_) {}
+            }
+          }, 250);
+        }
+        refreshPhotos();
+      } else if (overlapTimer) {
+        clearInterval(overlapTimer);
+        overlapTimer = null;
+      }
+    } else if (mode === 'photos') {
       if (!clockTimer) {
-        applyClockTick();
-        clockTimer = setInterval(applyClockTick, 250);
+        lastClockSec = -1;
+        safeClockTick();
+        clockTimer = setInterval(safeClockTick, 66);
       }
       refreshPhotos();
     } else {
+      if (clockRafId) {
+        cancelAnimationFrame(clockRafId);
+        clockRafId = null;
+      }
       if (clockTimer) {
         clearInterval(clockTimer);
         clockTimer = null;
@@ -1611,8 +1704,8 @@
     else if (transName === 'zoom-in') { inSlot.style.transform = 'scale(0.62)'; inSlot.style.opacity = '0'; }
     else if (transName === 'zoom-out') { inSlot.style.transform = 'scale(1.38)'; inSlot.style.opacity = '0'; }
     else if (transName === 'rotate-zoom') { inSlot.style.transform = 'scale(0.7) rotate(-8deg)'; inSlot.style.opacity = '0'; }
-    else if (transName === 'flip-y') { inSlot.style.transform = 'rotateY(90deg)'; inSlot.style.opacity = '0'; }
-    else if (transName === 'flip-x') { inSlot.style.transform = 'rotateX(90deg)'; inSlot.style.opacity = '0'; }
+    else if (transName === 'flip-y') { inSlot.style.transform = 'perspective(1200px) rotateY(90deg)'; inSlot.style.opacity = '0'; }
+    else if (transName === 'flip-x') { inSlot.style.transform = 'perspective(1200px) rotateX(90deg)'; inSlot.style.opacity = '0'; }
     else if (transName === 'slide-diag-tl') { inSlot.style.transform = 'translate3d(-1280px,-800px,0)'; }
     else if (transName === 'slide-diag-br') { inSlot.style.transform = 'translate3d(1280px,800px,0)'; }
     else { inSlot.style.opacity = '0'; }
@@ -1646,11 +1739,16 @@
       .then(function (st) {
         if (st.current) {
           photoEmpty.style.display = 'none';
-          if (st.current !== lastPhotoName) {
+          if (st.current !== lastPhotoName && st.current !== loadingPhotoName) {
             var nextName = st.current;
+            loadingPhotoName = nextName;
             var url = '/api/photos/file?name=' + encodeURIComponent(nextName);
             var pre = new Image();
+            pre.onerror = function () {
+              if (loadingPhotoName === nextName) loadingPhotoName = '';
+            };
             pre.onload = function () {
+              if (loadingPhotoName === nextName) loadingPhotoName = '';
               lastPhotoName = nextName;
               var inSlot = photoDisplayedOnce ? standbySlot : activeSlot;
               var outSlot = photoDisplayedOnce ? activeSlot : standbySlot;
