@@ -27,6 +27,7 @@ object AssetExtractor {
             "displays.js",
             "overlay.js",
             "weather-bridge.js",
+            "voice-announcer.js",
             "falcon-icon.png",
             "voice_manifest_v4.json",
             "eas_tone.mp3",

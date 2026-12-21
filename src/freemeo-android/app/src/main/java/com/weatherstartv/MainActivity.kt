@@ -16,18 +16,29 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
+import org.json.JSONObject
 import java.io.File
+import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var clockView: ClockOverlayView
+    private val voiceStitcher = VoiceStitcher()
+    private var photoCacheWorker: PhotoCacheWorker? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var showingControl = false
     private var longPressDown = false
     @Volatile private var pollingActive = true
     @Volatile private var lastMode = "photos"
+    @Volatile private var lastVoiceGen = 0L
+    @Volatile private var currentVoiceAssetsDir: File? = null
+
+    private inner class AndroidVoiceBridge {
+        @JavascriptInterface
+        fun isNative(): Boolean = true
+    }
 
     private inner class AndroidClockBridge {
         @JavascriptInterface
@@ -106,6 +117,7 @@ class MainActivity : AppCompatActivity() {
         webView.setBackgroundColor(0xFF000000.toInt())
         webView.setLayerType(View.LAYER_TYPE_NONE, null)
         webView.addJavascriptInterface(AndroidClockBridge(), "AndroidClock")
+        webView.addJavascriptInterface(AndroidVoiceBridge(), "AndroidVoice")
         webView.webChromeClient = WebChromeClient()
         webView.webViewClient = WebViewClient()
         mainHandler.post(redrawPump)
@@ -118,7 +130,7 @@ class MainActivity : AppCompatActivity() {
         ws.useWideViewPort = true
         ws.allowFileAccess = true
         ws.allowContentAccess = true
-        ws.cacheMode = WebSettings.LOAD_NO_CACHE
+        ws.cacheMode = WebSettings.LOAD_DEFAULT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             ws.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         }
@@ -138,9 +150,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         Thread {
-            val uiVersionCode = 971
+            val uiVersionCode = 973
             val voiceVersionCode = 961
             val assetsDir = AssetExtractor.ensureUiAssetsExtracted(this, uiVersionCode)
+            currentVoiceAssetsDir = File(assetsDir, "voice")
             clockView.setAssetsDir(assetsDir)
             val dataDir = File(filesDir, "rust_data").apply { mkdirs() }
             migrateLegacyPluginHistory(dataDir)
@@ -156,6 +169,11 @@ class MainActivity : AppCompatActivity() {
                 8089,
             )
 
+            // Start low-priority NEON WebP display/thumb cache builder right away.
+            photoCacheWorker = PhotoCacheWorker(photosDir, File(dataDir, "photo_cache")).apply {
+                start()
+            }
+
             waitForDisplayServer(attempts = 40)
             fetchClockDataOnce()
             mainHandler.post {
@@ -164,12 +182,101 @@ class MainActivity : AppCompatActivity() {
             }
 
             startClockDataPoller()
+            startVoicePoller()
 
             // Extract 2,755 voice MP3s in background once per voiceVersionCode, then rescan.
             Thread {
                 AssetExtractor.ensureVoiceAssetsExtracted(this, voiceVersionCode)
                 triggerVoiceRescan()
             }.start()
+        }.start()
+    }
+
+    private fun startVoicePoller() {
+        val t = Thread {
+            while (pollingActive) {
+                try {
+                    val body = fetchJson("http://127.0.0.1:8088/api/voice/active")
+                    if (body != null) {
+                        val obj = JSONObject(body)
+                        val muted = obj.optBoolean("muted", false)
+                        val active = obj.optJSONObject("active")
+                        if (muted || active == null) {
+                            if (voiceStitcher.isPlaying()) {
+                                voiceStitcher.stop()
+                                setMusicDuck(false)
+                            }
+                        } else {
+                            val gen = active.optLong("generation", 0L)
+                            if (gen > 0L && gen != lastVoiceGen) {
+                                lastVoiceGen = gen
+                                val urls = active.optJSONArray("clip_urls")
+                                val voiceRoot = currentVoiceAssetsDir
+                                val files = ArrayList<File>()
+                                if (urls != null && voiceRoot != null) {
+                                    for (i in 0 until urls.length()) {
+                                        val u = urls.optString(i, "")
+                                        val rel = u.removePrefix("/voice/").trimStart('/')
+                                        if (rel.isNotEmpty() && !rel.contains("..")) {
+                                            val f = File(voiceRoot, rel)
+                                            if (f.isFile) files.add(f)
+                                        }
+                                    }
+                                }
+                                if (files.isEmpty()) {
+                                    ackVoice(gen)
+                                } else {
+                                    setMusicDuck(true)
+                                    voiceStitcher.playFiles(files, 1.0f) {
+                                        setMusicDuck(false)
+                                        ackVoice(gen)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Throwable) {
+                    // Best-effort polling.
+                }
+                try {
+                    Thread.sleep(300L)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
+            }
+        }
+        t.isDaemon = true
+        t.name = "VoicePoller"
+        t.start()
+    }
+
+    private fun setMusicDuck(duck: Boolean) {
+        mainHandler.post {
+            if (::webView.isInitialized) {
+                webView.evaluateJavascript(
+                    "if(window.__ot8DuckMusic)window.__ot8DuckMusic(${if (duck) "true" else "false"});",
+                    null,
+                )
+            }
+        }
+    }
+
+    private fun ackVoice(gen: Long) {
+        Thread {
+            try {
+                val conn = URL("http://127.0.0.1:8088/api/voice/ack").openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 1500
+                conn.readTimeout = 2000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                    it.write("{\"generation\":$gen}")
+                }
+                conn.responseCode
+                conn.disconnect()
+            } catch (_: Throwable) {
+            }
         }.start()
     }
 
@@ -324,6 +431,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         pollingActive = false
+        photoCacheWorker?.stop()
+        voiceStitcher.stop()
         mainHandler.removeCallbacks(redrawPump)
         mainHandler.removeCallbacks(openControlRunnable)
         if (::clockView.isInitialized) {

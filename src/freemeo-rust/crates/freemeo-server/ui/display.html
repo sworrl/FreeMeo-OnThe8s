@@ -1247,6 +1247,11 @@
 
   var FX = window.FreemeoPhotoFX || null;
   var photoPool = [];
+  var photoMetaMap = {};
+  var decodedCache = {};
+  var decodedOrder = [];
+  var MAX_DECODED_CACHE = 8;
+  var prefetchedNext = null;
   var currentEffect = null;
 
   // ── State ──
@@ -2066,8 +2071,22 @@
     return '';
   }
 
-  function photoFileUrl(name) {
-    return '/api/photos/file?name=' + encodeURIComponent(name);
+  function photoFileUrl(entry, tier) {
+    var name = (entry && typeof entry === 'object') ? entry.name : String(entry || '');
+    var meta = (entry && typeof entry === 'object') ? entry : photoMetaMap[name];
+    var url = '/api/photos/file?name=' + encodeURIComponent(name);
+    if (tier === 'display' || tier === 'thumb') {
+      url += '&tier=' + tier;
+    }
+    if (meta && meta.size_bytes) {
+      url += '&v=' + encodeURIComponent(String(meta.size_bytes));
+    }
+    return url;
+  }
+
+  function rememberPhotoMeta(entry) {
+    if (!entry || !entry.name) return;
+    photoMetaMap[entry.name] = entry;
   }
 
   function refreshPhotoPool() {
@@ -2075,25 +2094,53 @@
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (d && Array.isArray(d.photos)) {
-          photoPool = d.photos.map(function (p) { return p.name; }).filter(Boolean);
+          var nextPool = [];
+          for (var i = 0; i < d.photos.length; i++) {
+            var p = d.photos[i];
+            if (p && p.name) {
+              rememberPhotoMeta(p);
+              nextPool.push(p.name);
+            }
+          }
+          photoPool = nextPool;
         }
       })
       .catch(function () {});
   }
 
-  function pickNeighborPhotos(heroName, neededCount) {
-    var out = [{ name: heroName, url: photoFileUrl(heroName) }];
+  function tierForSlot(fx, idx) {
+    if (!fx || (fx.photoCount || 1) <= 1) return 'display';
+    if (fx.modeId === 'pip' && idx === 0) return 'display';
+    return 'thumb';
+  }
+
+  function pickNeighborPhotos(heroName, neededCount, fx) {
+    var out = [{ name: heroName, url: photoFileUrl(heroName, tierForSlot(fx, 0)) }];
     if (neededCount <= 1 || photoPool.length <= 1) return out;
     var heroIdx = photoPool.indexOf(heroName);
     var step = 1;
     while (out.length < neededCount && step < photoPool.length) {
       var cand = photoPool[(Math.max(0, heroIdx) + step) % photoPool.length];
       if (cand && cand !== heroName) {
-        out.push({ name: cand, url: photoFileUrl(cand) });
+        out.push({ name: cand, url: photoFileUrl(cand, tierForSlot(fx, out.length)) });
       }
       step += 1;
     }
     return out;
+  }
+
+  function cacheDecodedImage(url, img) {
+    if (!url || !img) return;
+    if (decodedCache[url]) return;
+    decodedCache[url] = img;
+    decodedOrder.push(url);
+    while (decodedOrder.length > MAX_DECODED_CACHE) {
+      var old = decodedOrder.shift();
+      if (decodedCache[old]) {
+        try { decodedCache[old].removeAttribute('src'); } catch (_) {}
+        delete decodedCache[old];
+      }
+    }
   }
 
   function preloadImages(items, timeoutMs, cb) {
@@ -2111,26 +2158,61 @@
       return;
     }
     items.forEach(function (it, idx) {
+      var cached = decodedCache[it.url];
+      if (cached && cached.complete && cached.naturalWidth > 0) {
+        loaded[idx] = cached;
+        remaining -= 1;
+        if (!done && remaining <= 0) {
+          done = true;
+          clearTimeout(timer);
+          cb(loaded);
+        }
+        return;
+      }
       var img = new Image();
+      img.decoding = 'async';
+      function finish(ok) {
+        if (ok) {
+          loaded[idx] = img;
+          cacheDecodedImage(it.url, img);
+        } else {
+          loaded[idx] = null;
+        }
+        remaining -= 1;
+        if (!done && remaining <= 0) {
+          done = true;
+          clearTimeout(timer);
+          cb(loaded);
+        }
+      }
       img.onload = function () {
-        loaded[idx] = img;
-        remaining -= 1;
-        if (!done && remaining <= 0) {
-          done = true;
-          clearTimeout(timer);
-          cb(loaded);
+        if (typeof img.decode === 'function') {
+          img.decode().then(function () { finish(true); }).catch(function () { finish(true); });
+        } else {
+          finish(true);
         }
       };
-      img.onerror = function () {
-        loaded[idx] = null;
-        remaining -= 1;
-        if (!done && remaining <= 0) {
-          done = true;
-          clearTimeout(timer);
-          cb(loaded);
-        }
-      };
+      img.onerror = function () { finish(false); };
       img.src = it.url;
+    });
+  }
+
+  function scheduleLookaheadPrefetch(upcoming) {
+    if (!FX || !upcoming || !upcoming.length) return;
+    var nextMeta = upcoming[0];
+    if (!nextMeta || !nextMeta.name) return;
+    rememberPhotoMeta(nextMeta);
+    for (var ui = 1; ui < upcoming.length; ui++) rememberPhotoMeta(upcoming[ui]);
+    if (nextMeta.name === lastPhotoName || nextMeta.name === loadingPhotoName) return;
+    if (prefetchedNext && prefetchedNext.heroName === nextMeta.name) return;
+    var fx = FX.pickNextEffect({ poolLength: Math.max(1, photoPool.length) });
+    var items = pickNeighborPhotos(nextMeta.name, Math.max(1, fx.photoCount || 1), fx);
+    var entry = { heroName: nextMeta.name, fx: fx, items: items, imgs: null, ready: false };
+    prefetchedNext = entry;
+    preloadImages(items, 5000, function (imgs) {
+      if (prefetchedNext !== entry) return;
+      entry.imgs = imgs;
+      entry.ready = true;
     });
   }
 
@@ -2148,65 +2230,75 @@
     if (at) at.style.background = 'none';
   }
 
+  function commitRenderedPhoto(heroName, fx, items, imgs) {
+    var validItems = [];
+    var heroImg = null;
+    for (var i = 0; i < items.length; i++) {
+      if (imgs[i]) {
+        validItems.push(items[i]);
+        if (!heroImg) heroImg = imgs[i];
+      }
+    }
+    if (validItems.length === 0 || !heroImg) return;
+    lastPhotoName = heroName;
+    currentEffect = fx;
+    photoDateBadge.style.display = 'none';
+
+    var inSlot = photoDisplayedOnce ? standbySlot : activeSlot;
+    var outSlot = photoDisplayedOnce ? activeSlot : standbySlot;
+    var bg = inSlot.querySelector('.photo-bg');
+    var scene = inSlot.querySelector('.photo-scene');
+    var atmo = inSlot.querySelector('.photo-atmo');
+
+    // 1. Lighter unstretched cover-cropped ambient blur + slow living GPU drift
+    FX.renderAmbientBg(bg, heroImg);
+    FX.applyBgDrift(bg, fx.bgDrift, Math.max(8, clockSettings.photoDurationSec));
+
+    // 2. Detailed mode scene + lightweight gradient atmosphere wash
+    var meta = FX.buildSceneDom(scene, fx, validItems, { clockPosition: clockSettings.position });
+    inSlot.dataset.fullBleed = meta.fullBleed ? '1' : '0';
+    if (atmo) {
+      atmo.style.background = (fx.atmo && fx.atmo.bg) ? fx.atmo.bg : 'none';
+    }
+
+    // 3. Ken Burns on scene primary element
+    if (meta.kenBurnsTarget) {
+      FX.applyKenBurns(meta.kenBurnsTarget, fx.kb, Math.max(6, clockSettings.photoDurationSec), meta.tiltDeg || 0);
+    }
+
+    // 4. GPU-only transition + aggressive bitmap cleanup on outgoing slot
+    if (photoDisplayedOnce) {
+      FX.applyTransition(inSlot, outSlot, fx.transition, function () {
+        releaseSlotMemory(outSlot);
+      });
+      standbySlot = outSlot;
+      activeSlot = inSlot;
+    } else {
+      photoDisplayedOnce = true;
+      inSlot.className = 'photo-slot active-slot';
+      inSlot.style.opacity = '1';
+      inSlot.style.transform = 'none';
+      outSlot.className = 'photo-slot';
+      outSlot.style.opacity = '0';
+      releaseSlotMemory(outSlot);
+    }
+  }
+
   function renderPhotoWithEffect(heroName, forcedEffect) {
     if (!FX) return;
+    if (!forcedEffect && prefetchedNext && prefetchedNext.heroName === heroName && prefetchedNext.ready && prefetchedNext.imgs) {
+      var pre = prefetchedNext;
+      prefetchedNext = null;
+      commitRenderedPhoto(heroName, pre.fx, pre.items, pre.imgs);
+      return;
+    }
     var fx = forcedEffect || FX.pickNextEffect({ poolLength: Math.max(1, photoPool.length) });
     var needed = Math.max(1, fx.photoCount || 1);
-    var items = pickNeighborPhotos(heroName, needed);
+    var items = pickNeighborPhotos(heroName, needed, fx);
     loadingPhotoName = heroName;
     preloadImages(items, 5000, function (imgs) {
       if (loadingPhotoName === heroName) loadingPhotoName = '';
-      var validItems = [];
-      var heroImg = null;
-      for (var i = 0; i < items.length; i++) {
-        if (imgs[i]) {
-          validItems.push(items[i]);
-          if (!heroImg) heroImg = imgs[i];
-        }
-      }
-      if (validItems.length === 0 || !heroImg) return;
-      lastPhotoName = heroName;
-      currentEffect = fx;
-      photoDateBadge.style.display = 'none';
-
-      var inSlot = photoDisplayedOnce ? standbySlot : activeSlot;
-      var outSlot = photoDisplayedOnce ? activeSlot : standbySlot;
-      var bg = inSlot.querySelector('.photo-bg');
-      var scene = inSlot.querySelector('.photo-scene');
-      var atmo = inSlot.querySelector('.photo-atmo');
-
-      // 1. Lighter unstretched cover-cropped ambient blur + slow living GPU drift
-      FX.renderAmbientBg(bg, heroImg);
-      FX.applyBgDrift(bg, fx.bgDrift, Math.max(8, clockSettings.photoDurationSec));
-
-      // 2. Detailed mode scene + lightweight gradient atmosphere wash
-      var meta = FX.buildSceneDom(scene, fx, validItems, { clockPosition: clockSettings.position });
-      inSlot.dataset.fullBleed = meta.fullBleed ? '1' : '0';
-      if (atmo) {
-        atmo.style.background = (fx.atmo && fx.atmo.bg) ? fx.atmo.bg : 'none';
-      }
-
-      // 3. Ken Burns on scene primary element
-      if (meta.kenBurnsTarget) {
-        FX.applyKenBurns(meta.kenBurnsTarget, fx.kb, Math.max(6, clockSettings.photoDurationSec), meta.tiltDeg || 0);
-      }
-
-      // 4. GPU-only transition + aggressive bitmap cleanup on outgoing slot
-      if (photoDisplayedOnce) {
-        FX.applyTransition(inSlot, outSlot, fx.transition, function () {
-          releaseSlotMemory(outSlot);
-        });
-        standbySlot = outSlot;
-        activeSlot = inSlot;
-      } else {
-        photoDisplayedOnce = true;
-        inSlot.className = 'photo-slot active-slot';
-        inSlot.style.opacity = '1';
-        inSlot.style.transform = 'none';
-        outSlot.className = 'photo-slot';
-        outSlot.style.opacity = '0';
-        releaseSlotMemory(outSlot);
-      }
+      commitRenderedPhoto(heroName, fx, items, imgs);
     });
   }
 
@@ -2214,6 +2306,14 @@
     fetch('/api/photos/status')
       .then(function (r) { return r.json(); })
       .then(function (st) {
+        if (st && st.mode && currentMode !== 'plugin' && Date.now() - lastModeChangeMs >= 2000) {
+          var sm = String(st.mode).toLowerCase() === 'weather' ? 'weather' : 'photos';
+          if (sm !== currentMode) {
+            showMode(sm);
+            return;
+          }
+        }
+        if (st.current_meta) rememberPhotoMeta(st.current_meta);
         if (st.current) {
           photoEmpty.style.display = 'none';
           if (st.current !== lastPhotoName && st.current !== loadingPhotoName) {
@@ -2222,6 +2322,9 @@
         } else {
           photoEmpty.style.display = 'flex';
           photoDateBadge.style.display = 'none';
+        }
+        if (Array.isArray(st.upcoming) && st.upcoming.length > 0) {
+          scheduleLookaheadPrefetch(st.upcoming);
         }
         if (!receiptDismissed && st.count > 0) {
           receiptText.textContent = st.count + (st.count === 1 ? ' photo' : ' photos');
@@ -2257,7 +2360,15 @@
       .catch(function () {});
   }
 
-  // ── Sequential Allen Jackson Voice Player ──
+  // ── Music duck bridge + Allen Jackson Voice Player (native Android preferred, WebUI fallback) ──
+  window.__ot8DuckMusic = function (duck) {
+    if (weatherLoaded && weatherFrame.contentWindow) {
+      try {
+        weatherFrame.contentWindow.postMessage({ type: duck ? 'ot8MusicDuck' : 'ot8MusicUnduck' }, '*');
+      } catch (_) {}
+    }
+  };
+  var isNativeVoice = !!(window.AndroidVoice && typeof window.AndroidVoice.isNative === 'function' && window.AndroidVoice.isNative());
   var playingGen = 0;
   var voiceQueue = [];
   function playNextVoice() {
@@ -2265,6 +2376,7 @@
       if (playingGen > 0) {
         var doneGen = playingGen;
         playingGen = 0;
+        window.__ot8DuckMusic(false);
         fetch('/api/voice/ack', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2280,10 +2392,19 @@
   voiceAudio.addEventListener('ended', playNextVoice);
   voiceAudio.addEventListener('error', playNextVoice);
   function pollVoice() {
+    if (isNativeVoice) return;
     fetch('/api/voice/active')
       .then(function (r) { return r.json(); })
       .then(function (v) {
-        if (!v || v.muted || !v.active) return;
+        if (!v || v.muted || !v.active) {
+          if (playingGen > 0) {
+            playingGen = 0;
+            voiceQueue = [];
+            try { voiceAudio.pause(); } catch (_) {}
+            window.__ot8DuckMusic(false);
+          }
+          return;
+        }
         if (v.generation && v.generation !== playingGen) {
           var urls = Array.isArray(v.active.clip_urls) ? v.active.clip_urls
             : (Array.isArray(v.active.clips) ? v.active.clips : []);
@@ -2297,6 +2418,7 @@
           }
           playingGen = v.generation;
           voiceQueue = urls.slice();
+          window.__ot8DuckMusic(true);
           playNextVoice();
         }
       })
@@ -2368,11 +2490,11 @@
   setInterval(refreshWeather, 60000);
   setInterval(refreshSettings, 30000);
   setInterval(refreshPhotoPool, 60000);
-  setInterval(syncModeFromServer, 5000);
-  setInterval(pollVoice, 1500);
+  setInterval(pollVoice, 350);
   setInterval(function () {
     if (currentMode === 'photos') refreshPhotos();
-  }, 2000);
+  }, 600);
+  setInterval(syncModeFromServer, 2000);
 })();
 </script>
 </body>

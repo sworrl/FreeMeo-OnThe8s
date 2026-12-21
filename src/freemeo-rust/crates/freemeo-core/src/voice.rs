@@ -2,9 +2,10 @@ use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 
-use chrono::Utc;
+use chrono::{Local, Timelike, Utc};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::config::SettingsStore;
@@ -12,8 +13,8 @@ use crate::weather::WeatherSnapshot;
 use crate::{CoreError, Result};
 
 const MAX_PHRASES: usize = 4096;
-const MAX_UTTERANCE_WORDS: usize = 64;
-const MAX_CLIPS_PER_UTTERANCE: usize = 32;
+const MAX_UTTERANCE_WORDS: usize = 96;
+const MAX_CLIPS_PER_UTTERANCE: usize = 48;
 const MAX_SCAN_DIRS: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +33,12 @@ pub struct ActivePlayback {
     pub text: String,
     pub clip_urls: Vec<String>,
     pub started_at_ms: i64,
+}
+
+#[derive(Debug, Clone)]
+struct PendingSpeech {
+    text: String,
+    clip_urls: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,6 +61,7 @@ pub struct VoiceStatus {
     pub boot_enabled: bool,
     pub announce_move_enabled: bool,
     pub active_playback: Option<ActivePlayback>,
+    pub has_pending: bool,
 }
 
 pub struct VoiceEngine {
@@ -61,17 +69,78 @@ pub struct VoiceEngine {
     reverse: RwLock<HashMap<String, String>>,
     voice_dir: RwLock<Option<PathBuf>>,
     mp3_count: AtomicUsize,
+    variant_cursor: AtomicUsize,
     speaking: AtomicBool,
     muted: AtomicBool,
     generation: AtomicU64,
     last_text: RwLock<String>,
     active_playback: RwLock<Option<ActivePlayback>>,
+    pending: RwLock<Option<PendingSpeech>>,
 }
 
 impl Default for VoiceEngine {
     fn default() -> Self {
         Self::new()
     }
+}
+
+struct VoiceRegexes {
+    current_in: Regex,
+    current_full: Regex,
+    ext_day: Regex,
+    obs_count: Regex,
+    obs_including: Regex,
+    obs_avg: Regex,
+    adv_for: Regex,
+    webcam_from: Regex,
+    webcam_wx: Regex,
+    aqi_index: Regex,
+    pollen_item: Regex,
+    sunrise: Regex,
+    sunset: Regex,
+    time_hm: Regex,
+    moved_covers: Regex,
+    fc_day: Regex,
+    fc_chance: Regex,
+    fc_high: Regex,
+    fc_low: Regex,
+    hourly_cond: Regex,
+    city_suffix_1: Regex,
+    city_suffix_2: Regex,
+    city_suffix_3: Regex,
+    city_suffix_4: Regex,
+    traffic_for: Regex,
+}
+
+fn regexes() -> &'static VoiceRegexes {
+    static RX: OnceLock<VoiceRegexes> = OnceLock::new();
+    RX.get_or_init(|| VoiceRegexes {
+        current_in: Regex::new(r"(?i)^current conditions in\s+(.+)$").unwrap_or_else(|_| unreachable!()),
+        current_full: Regex::new(r"(?i)(-?\d+)\s*degrees?\s+and\s+(.+?)\s+in\s+(.+?)\.?$").unwrap_or_else(|_| unreachable!()),
+        ext_day: Regex::new(r"(?i)(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Today|Tonight|Tomorrow|This Afternoon),?\s*([^,]*?),?\s*high\s+(-?\d+),?\s*low\s+(-?\d+)").unwrap_or_else(|_| unreachable!()),
+        obs_count: Regex::new(r"(?i)(\d+)\s+stations?").unwrap_or_else(|_| unreachable!()),
+        obs_including: Regex::new(r"(?i)including\s+(.+?)(?:,|$)").unwrap_or_else(|_| unreachable!()),
+        obs_avg: Regex::new(r"(?i)temperature of\s+(-?\d+)").unwrap_or_else(|_| unreachable!()),
+        adv_for: Regex::new(r"(?i)for\s+(.+?)\.?$").unwrap_or_else(|_| unreachable!()),
+        webcam_from: Regex::new(r"(?i)from\s+(.+?)(?:[,.]|$)").unwrap_or_else(|_| unreachable!()),
+        webcam_wx: Regex::new(r"(?i)(?:Local|Nearby)\s+weather:\s*(-?\d+)[^A-Za-z0-9]+([A-Za-z][A-Za-z '\-/]*)").unwrap_or_else(|_| unreachable!()),
+        aqi_index: Regex::new(r"(?i)index is\s+(\d+)(?:,|\s)+(.*?)(?:\.|$)").unwrap_or_else(|_| unreachable!()),
+        pollen_item: Regex::new(r"(?i)(\w+)\s+pollen\s+is\s+(\w[\w\s]*?)(?:\.|,|$)").unwrap_or_else(|_| unreachable!()),
+        sunrise: Regex::new(r"(?i)sunrise at\s+(\d{1,2}:\d{2}(?:\s*[AP]M)?)").unwrap_or_else(|_| unreachable!()),
+        sunset: Regex::new(r"(?i)sunset at\s+(\d{1,2}:\d{2}(?:\s*[AP]M)?)").unwrap_or_else(|_| unreachable!()),
+        time_hm: Regex::new(r"(?i)(\d{1,2}):(\d{2})(?:\s*(AM|PM))?").unwrap_or_else(|_| unreachable!()),
+        moved_covers: Regex::new(r"(?i)covers\s+(.+?)(?:,\s*([A-Za-z .]+?))?\.?$").unwrap_or_else(|_| unreachable!()),
+        fc_day: Regex::new(r"(?i)^(tomorrow|this afternoon|today|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b").unwrap_or_else(|_| unreachable!()),
+        fc_chance: Regex::new(r"(?i)(?:slight\s+)?chance\s+of\s+(rain\s*showers?|rain|snow\s*showers?|snow|thunderstorms?|showers?\s*(?:and\s*)?thunderstorms?|showers?|freezing\s*rain|sleet|wintry\s*mix)(?:\s+(\d+)\s*(?:%|percent))?").unwrap_or_else(|_| unreachable!()),
+        fc_high: Regex::new(r"(?i)highs?\s+(?:near|around|of|up to)\s+(-?\d+)").unwrap_or_else(|_| unreachable!()),
+        fc_low: Regex::new(r"(?i)lows?\s+(?:near|around|of|down to)\s+(-?\d+)").unwrap_or_else(|_| unreachable!()),
+        hourly_cond: Regex::new(r"(?i)(-?\d+)\s*degrees?\s+and\s+([A-Za-z ]+?)(?:\.|$)").unwrap_or_else(|_| unreachable!()),
+        city_suffix_1: Regex::new(r"_(international|municipal|regional|county|memorial|metro|downtown)_.*$").unwrap_or_else(|_| unreachable!()),
+        city_suffix_2: Regex::new(r"_(airport|airfield|afb|air_force_base|sunport|intl)$").unwrap_or_else(|_| unreachable!()),
+        city_suffix_3: Regex::new(r"_station$").unwrap_or_else(|_| unreachable!()),
+        city_suffix_4: Regex::new(r"_city$").unwrap_or_else(|_| unreachable!()),
+        traffic_for: Regex::new(r"(?i)(?:map|traffic)\s+for\s+(.+?)(?:[,.]|$)").unwrap_or_else(|_| unreachable!()),
+    })
 }
 
 impl VoiceEngine {
@@ -81,11 +150,13 @@ impl VoiceEngine {
             reverse: RwLock::new(HashMap::new()),
             voice_dir: RwLock::new(None),
             mp3_count: AtomicUsize::new(0),
+            variant_cursor: AtomicUsize::new(0),
             speaking: AtomicBool::new(false),
             muted: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             last_text: RwLock::new(String::new()),
             active_playback: RwLock::new(None),
+            pending: RwLock::new(None),
         }
     }
 
@@ -162,6 +233,10 @@ impl VoiceEngine {
         self.mp3_count.load(Ordering::SeqCst)
     }
 
+    fn has_voice_dir(&self) -> bool {
+        self.voice_dir.read().map(|g| g.is_some()).unwrap_or(false)
+    }
+
     pub fn clip_exists(&self, key: &str) -> bool {
         if !is_safe_rel_path(key) {
             return false;
@@ -213,11 +288,13 @@ impl VoiceEngine {
         self.active_playback.read().ok()?.clone()
     }
 
-    /// v9.5.3 speech policy:
+    /// v9.5.3 + v9.7.2 speech policy:
     /// - Boot announcements require `voice_boot_enabled == true`.
     /// - Location move announcements require `voice_announce_move == true`.
     /// - Muted check runs BEFORE starting speech.
-    /// - Overlapping calls while `speaking` is true are dropped (never queued).
+    /// - `WeatherCycle` calls arriving while speaking replace a 1-slot pending queue
+    ///   so consecutive On-the-8s screens narrate in order instead of dropping.
+    /// - Non-weather overlapping calls are dropped.
     pub fn speak(&self, text: &str, trigger: SpeakTrigger, settings: &SettingsStore) -> SpeakOutcome {
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -229,8 +306,26 @@ impl VoiceEngine {
                 clip_urls: vec![],
             };
         }
-        let clips = self.resolve_clips(trimmed);
-        self.start_playback(trimmed, &clips, trigger, settings)
+        let mut clips = self.text_to_clip_keys(trimmed);
+        if clips.is_empty() {
+            clips = self.resolve_clips(trimmed);
+        }
+        let resolved = self.resolve_playable_clips(&clips);
+        if !resolved.is_empty() {
+            self.start_playback(trimmed, &resolved, trigger, settings)
+        } else if !self.has_voice_dir() && !clips.is_empty() {
+            self.start_playback(trimmed, &clips, trigger, settings)
+        } else if !self.has_voice_dir() {
+            self.start_playback(trimmed, &[], trigger, settings)
+        } else {
+            SpeakOutcome {
+                accepted: false,
+                reason: "no playable clips".into(),
+                generation: self.generation(),
+                clips,
+                clip_urls: vec![],
+            }
+        }
     }
 
     pub fn speak_clips(
@@ -255,7 +350,21 @@ impl VoiceEngine {
                 clip_urls: vec![],
             };
         }
-        self.start_playback(label, &bounded, trigger, settings)
+        let resolved = if self.has_voice_dir() {
+            self.resolve_playable_clips(&bounded)
+        } else {
+            bounded
+        };
+        if resolved.is_empty() {
+            return SpeakOutcome {
+                accepted: false,
+                reason: "no playable clips".into(),
+                generation: self.generation(),
+                clips: vec![],
+                clip_urls: vec![],
+            };
+        }
+        self.start_playback(label, &resolved, trigger, settings)
     }
 
     fn start_playback(
@@ -295,11 +404,44 @@ impl VoiceEngine {
             };
         }
 
+        let has_dir = self.has_voice_dir();
+        let clip_urls: Vec<String> = clips
+            .iter()
+            .take(MAX_CLIPS_PER_UTTERANCE)
+            .filter(|k| !has_dir || self.clip_exists(k))
+            .map(|k| format!("/voice/{k}.mp3"))
+            .collect();
+
+        if has_dir && clip_urls.is_empty() {
+            return SpeakOutcome {
+                accepted: false,
+                reason: "no playable clips".into(),
+                generation: self.generation(),
+                clips: clips.to_vec(),
+                clip_urls: vec![],
+            };
+        }
+
         if self
             .speaking
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
+            if trigger == SpeakTrigger::WeatherCycle {
+                if let Ok(mut pg) = self.pending.write() {
+                    *pg = Some(PendingSpeech {
+                        text: text.to_string(),
+                        clip_urls: clip_urls.clone(),
+                    });
+                }
+                return SpeakOutcome {
+                    accepted: true,
+                    reason: "queued".into(),
+                    generation: self.generation(),
+                    clips: clips.to_vec(),
+                    clip_urls,
+                };
+            }
             return SpeakOutcome {
                 accepted: false,
                 reason: "already speaking (overlap dropped)".into(),
@@ -308,13 +450,6 @@ impl VoiceEngine {
                 clip_urls: vec![],
             };
         }
-
-        let has_dir = self.voice_dir.read().map(|g| g.is_some()).unwrap_or(false);
-        let clip_urls: Vec<String> = clips
-            .iter()
-            .filter(|k| !has_dir || self.clip_exists(k))
-            .map(|k| format!("/voice/{k}.mp3"))
-            .collect();
 
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         if let Ok(mut g) = self.last_text.write() {
@@ -340,66 +475,435 @@ impl VoiceEngine {
 
     /// Build a live Allen Jackson weather narration clip sequence from existing MP3 files.
     pub fn build_current_weather_clips(&self, w: &WeatherSnapshot) -> Vec<String> {
-        let mut out = Vec::with_capacity(6);
-        let push_if = |list: &mut Vec<String>, candidate: String| {
-            if list.len() < MAX_CLIPS_PER_UTTERANCE && self.clip_exists(&candidate) {
-                list.push(candidate);
-            }
-        };
-
-        let intro_variant = (Utc::now().timestamp() as usize % 3) + 1;
-        let intro = format!("transition/current_intro_{intro_variant}");
-        if self.clip_exists(&intro) {
-            out.push(intro);
-        } else {
-            push_if(&mut out, "transition/current_intro_1".into());
-        }
-
-        if let Ok(t) = w.temp.trim().parse::<i32>() {
-            let clamped = t.clamp(-40, 120);
-            push_if(&mut out, format!("temp/{clamped}"));
-        }
-
-        let cond_slug = slugify(&w.condition);
-        if !cond_slug.is_empty() {
-            push_if(&mut out, format!("condition/{cond_slug}"));
-        }
-
-        let city_slug = slugify(&w.city);
+        let mut keys = Vec::with_capacity(8);
+        keys.push("transition/current_intro".to_string());
+        let city_slug = voice_slug(&w.city);
         if !city_slug.is_empty() {
-            let city_in = format!("city_in/{city_slug}");
-            if self.clip_exists(&city_in) {
-                out.push(city_in);
-            } else {
-                push_if(&mut out, format!("city/{city_slug}"));
-            }
+            keys.push(format!("city_in/{city_slug}"));
         }
-
+        if let Ok(t) = w.temp.trim().parse::<i32>() {
+            keys.push(format!("temp/{}", t.clamp(-40, 140)));
+        }
+        let cond_slug = condition_voice_slug(&w.condition);
+        if !cond_slug.is_empty() {
+            keys.push(format!("condition/{cond_slug}"));
+        }
         if let Some(state_name) = state_code_to_slug(&w.state) {
-            push_if(&mut out, format!("state/{state_name}"));
+            keys.push(format!("state/{state_name}"));
         }
-
-        out
+        self.resolve_playable_clips(&keys)
     }
 
     /// Marks speech finished only if the caller's generation matches the current generation.
-    pub fn finish(&self, gen: u64) {
-        if self.generation.load(Ordering::SeqCst) == gen {
-            self.speaking.store(false, Ordering::SeqCst);
-            if let Ok(mut g) = self.active_playback.write() {
-                *g = None;
-            }
+    /// If a `WeatherCycle` announcement is queued in the 1-slot pending buffer, promotes it
+    /// immediately and returns the new `ActivePlayback` so the server can arm its timeout.
+    pub fn finish(&self, gen: u64) -> Option<ActivePlayback> {
+        if self.generation.load(Ordering::SeqCst) != gen {
+            return None;
         }
+        let next = if self.is_muted() {
+            if let Ok(mut pg) = self.pending.write() {
+                *pg = None;
+            }
+            None
+        } else {
+            self.pending.write().ok().and_then(|mut pg| pg.take())
+        };
+
+        if let Some(p) = next {
+            let new_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+            let active = ActivePlayback {
+                generation: new_gen,
+                text: p.text.clone(),
+                clip_urls: p.clip_urls,
+                started_at_ms: Utc::now().timestamp_millis(),
+            };
+            if let Ok(mut g) = self.last_text.write() {
+                *g = p.text;
+            }
+            if let Ok(mut g) = self.active_playback.write() {
+                *g = Some(active.clone());
+            }
+            self.speaking.store(true, Ordering::SeqCst);
+            return Some(active);
+        }
+
+        self.speaking.store(false, Ordering::SeqCst);
+        if let Ok(mut g) = self.active_playback.write() {
+            *g = None;
+        }
+        None
     }
 
-    /// v9.5.3 stop semantics: bump generation and clear active playback immediately.
+    /// v9.5.3 stop semantics: bump generation and clear active + pending playback immediately.
     pub fn stop(&self) -> u64 {
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.speaking.store(false, Ordering::SeqCst);
         if let Ok(mut g) = self.active_playback.write() {
             *g = None;
         }
+        if let Ok(mut pg) = self.pending.write() {
+            *pg = None;
+        }
         gen
+    }
+
+    /// Full TWC 90s screen-by-screen parser ported from `LocationBridge.java:655-1044`
+    /// plus gaps from `docs/voice_gaps_report_20260409.md`.
+    pub fn text_to_clip_keys(&self, text: &str) -> Vec<String> {
+        let rx = regexes();
+        let s = text.trim();
+        let sl = s.to_ascii_lowercase();
+        let mut keys: Vec<String> = Vec::with_capacity(16);
+
+        if sl.starts_with("now it's time")
+            || sl.starts_with("now its time")
+            || sl.contains("local on the 8")
+            || sl.contains("local on the eights")
+        {
+            if sl.starts_with("looks like we've moved") || sl.starts_with("your local on the 8's now covers") {
+                self.parse_moved_phrase(s, &mut keys);
+            } else {
+                keys.push("template/on_the_8s".to_string());
+            }
+        } else if sl.starts_with("currently") || sl.starts_with("current conditions") {
+            if let Some(c) = rx.current_in.captures(s) {
+                keys.push("transition/current_intro".to_string());
+                if let Some(city) = c.get(1) {
+                    keys.push(format!("city_in/{}", voice_slug(city.as_str())));
+                }
+            } else if let Some(c) = rx.current_full.captures(s) {
+                keys.push("transition/current_intro".to_string());
+                if let Some(city) = c.get(3) {
+                    keys.push(format!("city_in/{}", voice_slug(city.as_str())));
+                }
+                if let Some(t) = c.get(1).and_then(|m| m.as_str().parse::<i32>().ok()) {
+                    keys.push(format!("temp/{}", t.clamp(-40, 140)));
+                }
+                if let Some(cond) = c.get(2) {
+                    keys.push(format!("condition/{}", condition_voice_slug(cond.as_str())));
+                }
+            } else {
+                keys.push("transition/current_intro".to_string());
+            }
+        } else if sl.starts_with("extended forecast") || sl.starts_with("and continuing") {
+            if sl.starts_with("and") {
+                keys.push("transition/extended_cont".to_string());
+            } else {
+                keys.push("transition/extended_intro".to_string());
+            }
+            for c in rx.ext_day.captures_iter(s) {
+                let day_raw = c.get(1).map(|m| m.as_str()).unwrap_or("");
+                let day_slug = voice_slug(day_raw);
+                if day_slug == "today" || day_slug == "tonight" {
+                    keys.push(format!("day/{day_slug}_2"));
+                } else if !day_slug.is_empty() {
+                    keys.push(format!("day/{day_slug}"));
+                }
+                let cond_raw = c.get(2).map(|m| m.as_str().trim()).unwrap_or("");
+                if !cond_raw.is_empty() {
+                    keys.push(format!("condition/{}", condition_voice_slug(cond_raw)));
+                }
+                if let Some(hi) = c.get(3).and_then(|m| m.as_str().parse::<i32>().ok()) {
+                    keys.push(format!("high/{hi}"));
+                }
+                if let Some(lo) = c.get(4).and_then(|m| m.as_str().parse::<i32>().ok()) {
+                    keys.push(format!("low/{lo}"));
+                }
+                if keys.len() >= MAX_CLIPS_PER_UTTERANCE {
+                    break;
+                }
+            }
+        } else if sl.starts_with("your local doppler radar for") {
+            keys.push("transition/radar_for".to_string());
+            let city = &s["Your local doppler radar for".len()..];
+            let slug = voice_slug(city);
+            if !slug.is_empty() {
+                keys.push(format!("city/{slug}"));
+            }
+        } else if sl.contains("doppler radar") && !sl.starts_with("advanced radar") {
+            keys.push("transition/radar_intro".to_string());
+        } else if sl.starts_with("latest observations") {
+            keys.push("transition/observations_intro".to_string());
+            if let Some(c) = rx.obs_count.captures(s) {
+                if let Some(n) = c.get(1).and_then(|m| m.as_str().parse::<i32>().ok()) {
+                    keys.push(format!("obs_count/{n}"));
+                }
+            }
+            if let Some(c) = rx.obs_including.captures(s) {
+                if let Some(city) = c.get(1) {
+                    keys.push("connector/including".to_string());
+                    keys.push(format!("city/{}", voice_slug(city.as_str())));
+                }
+            }
+            if sl.contains("average temperature") {
+                keys.push("connector/with_avg_temp".to_string());
+                if let Some(c) = rx.obs_avg.captures(s) {
+                    if let Some(avg) = c.get(1).and_then(|m| m.as_str().parse::<i32>().ok()) {
+                        keys.push(format!("temp/{}", avg.clamp(-40, 140)));
+                    }
+                }
+                keys.push("connector/for_surrounding".to_string());
+            }
+        } else if sl.starts_with("local forecast") {
+            let hr = Local::now().hour();
+            if !(6..18).contains(&hr) {
+                keys.push("transition/forecast_tonight".to_string());
+            } else {
+                keys.push("transition/forecast_today".to_string());
+            }
+            let body = s
+                .get("local forecast".len()..)
+                .unwrap_or("")
+                .trim_start_matches(['.', ':', ' '])
+                .trim();
+            if !body.is_empty() {
+                let mut sent_count = 0usize;
+                for sentence in body.split(['.', '!', '?']) {
+                    let st = sentence.trim();
+                    if st.is_empty() {
+                        continue;
+                    }
+                    parse_forecast_body(st, &mut keys);
+                    sent_count += 1;
+                    if sent_count >= 3 || keys.len() >= MAX_CLIPS_PER_UTTERANCE {
+                        break;
+                    }
+                }
+            }
+        } else if sl.starts_with("your hourly") {
+            keys.push("transition/hourly_intro".to_string());
+            if let Some(c) = rx.hourly_cond.captures(s) {
+                if let Some(t) = c.get(1).and_then(|m| m.as_str().parse::<i32>().ok()) {
+                    keys.push(format!("temp/{}", t.clamp(-40, 140)));
+                }
+                if let Some(cond) = c.get(2) {
+                    let cs = condition_voice_slug(cond.as_str());
+                    if !cs.is_empty() {
+                        keys.push(format!("condition/{cs}"));
+                    }
+                }
+            }
+        } else if sl.starts_with("hourly temperature") {
+            keys.push("transition/hourly_graph".to_string());
+        } else if sl.starts_with("regional") {
+            keys.push("transition/regional_intro".to_string());
+        } else if sl.starts_with("advanced radar") {
+            keys.push("transition/advanced_radar".to_string());
+            if let Some(c) = rx.adv_for.captures(s) {
+                if let Some(city) = c.get(1) {
+                    keys.push(format!("city/{}", voice_slug(city.as_str())));
+                }
+            }
+        } else if sl.starts_with("live webcam") {
+            keys.push("transition/webcam_intro".to_string());
+            if let Some(c) = rx.webcam_from.captures(s) {
+                if let Some(city) = c.get(1) {
+                    keys.push(format!("city/{}", voice_slug(city.as_str())));
+                }
+            }
+            if let Some(c) = rx.webcam_wx.captures(s) {
+                if let Some(t) = c.get(1).and_then(|m| m.as_str().parse::<i32>().ok()) {
+                    keys.push(format!("temp/{}", t.clamp(-40, 140)));
+                }
+                if let Some(cond) = c.get(2) {
+                    let cs = condition_voice_slug(cond.as_str());
+                    if !cs.is_empty() {
+                        keys.push(format!("condition/{cs}"));
+                    }
+                }
+            }
+        } else if sl.starts_with("air quality") || sl.starts_with("the air quality") {
+            keys.push("transition/aqi_intro".to_string());
+            if let Some(c) = rx.aqi_index.captures(s) {
+                let cat = c.get(2).map(|m| m.as_str()).unwrap_or("");
+                keys.push(format!("aqi/{}", aqi_voice_slug(cat)));
+                if let Some(n) = c.get(1).and_then(|m| m.as_str().parse::<i32>().ok()) {
+                    keys.push("connector/aqi_value".to_string());
+                    keys.push(format!("number/{}", n.clamp(0, 999)));
+                }
+            }
+        } else if sl.starts_with("pollen forecast") {
+            keys.push("transition/pollen_intro".to_string());
+            for c in rx.pollen_item.captures_iter(s) {
+                let p_type = voice_slug(c.get(1).map(|m| m.as_str()).unwrap_or(""));
+                let p_lvl = voice_slug(c.get(2).map(|m| m.as_str()).unwrap_or(""));
+                if !p_type.is_empty() {
+                    keys.push(format!("pollen/{p_type}"));
+                }
+                if !p_lvl.is_empty() {
+                    keys.push(format!("pollen/is_{p_lvl}"));
+                }
+            }
+        } else if sl.starts_with("the almanac") {
+            keys.push("transition/almanac_intro".to_string());
+            if let Some(c) = rx.sunrise.captures(s) {
+                keys.push("connector/sunrise_at".to_string());
+                parse_time_to_number_clips(c.get(1).map(|m| m.as_str()).unwrap_or(""), &mut keys);
+            }
+            if let Some(c) = rx.sunset.captures(s) {
+                keys.push("connector/sunset_at".to_string());
+                parse_time_to_number_clips(c.get(1).map(|m| m.as_str()).unwrap_or(""), &mut keys);
+            }
+        } else if sl.starts_with("the travel") {
+            keys.push("transition/travel_intro".to_string());
+        } else if sl.starts_with("storm prediction") {
+            keys.push("transition/spc_intro".to_string());
+        } else if sl.starts_with("local area map") || sl.starts_with("traffic") {
+            keys.push("transition/traffic_intro".to_string());
+            if let Some(c) = rx.traffic_for.captures(s) {
+                if let Some(city) = c.get(1) {
+                    let slug = voice_slug(city.as_str());
+                    if !slug.is_empty() {
+                        keys.push(format!("city/{slug}"));
+                    }
+                }
+            }
+        } else if sl.starts_with("weather alert") || sl.starts_with("emergency alert") {
+            keys.push("transition/hazard_intro".to_string());
+            let prefix_len = if sl.starts_with("emergency alert") {
+                "emergency alert".len()
+            } else {
+                "weather alert".len()
+            };
+            let rest = s
+                .get(prefix_len..)
+                .unwrap_or("")
+                .trim_start_matches(['.', ':', ' ']);
+            let event = rest.split('.').next().unwrap_or("").trim();
+            let slug = voice_slug(event);
+            if !slug.is_empty() {
+                keys.push(format!("hazard/{slug}"));
+            }
+            keys.push("connector/for_area".to_string());
+        } else if sl.starts_with("looks like we've moved")
+            || sl.starts_with("your local on the 8's now covers")
+        {
+            self.parse_moved_phrase(s, &mut keys);
+        } else if sl.starts_with("booting") {
+            keys.push("template/booting".to_string());
+        } else if sl.starts_with("alarm") {
+            keys.push("template/alarm".to_string());
+        } else if sl.starts_with("snoozed") {
+            keys.push("template/snooze".to_string());
+        }
+
+        keys.truncate(MAX_CLIPS_PER_UTTERANCE);
+        keys
+    }
+
+    fn parse_moved_phrase(&self, s: &str, keys: &mut Vec<String>) {
+        keys.push("transition/moved_intro".to_string());
+        if let Some(c) = regexes().moved_covers.captures(s) {
+            let city_slug = c.get(1).map(|m| voice_slug(m.as_str())).unwrap_or_default();
+            let state_raw = c.get(2).map(|m| m.as_str().trim()).unwrap_or("");
+            let state_slug = if !state_raw.is_empty() {
+                state_code_to_slug(state_raw)
+                    .map(|st| st.to_string())
+                    .unwrap_or_else(|| voice_slug(state_raw))
+            } else {
+                String::new()
+            };
+            let has_city = !city_slug.is_empty() && self.find_stored_clip(&format!("city/{city_slug}")).is_some();
+            if has_city {
+                keys.push(format!("city/{city_slug}"));
+            } else {
+                keys.push("connector/your_area".to_string());
+            }
+            if !state_slug.is_empty()
+                && self
+                    .find_stored_clip(&format!("state/{state_slug}"))
+                    .is_some()
+            {
+                keys.push(format!("state/{state_slug}"));
+            }
+        } else {
+            keys.push("connector/your_area".to_string());
+        }
+    }
+
+    /// Resolve a list of logical clip keys (e.g. `transition/current_intro`, `city_in/rio_rancho_airport`)
+    /// into existing MP3 clip keys using variants (`_1.._5`), alternates, and safe fallbacks.
+    pub fn resolve_playable_clips(&self, clip_keys: &[String]) -> Vec<String> {
+        let mut out = Vec::with_capacity(clip_keys.len().min(MAX_CLIPS_PER_UTTERANCE));
+        for key in clip_keys {
+            if out.len() >= MAX_CLIPS_PER_UTTERANCE {
+                break;
+            }
+            let seq = self.resolve_key_sequence(key);
+            for resolved in seq {
+                if out.len() >= MAX_CLIPS_PER_UTTERANCE {
+                    break;
+                }
+                out.push(resolved);
+            }
+        }
+        out
+    }
+
+    fn resolve_key_sequence(&self, key: &str) -> Vec<String> {
+        if let Some(exact) = self.find_stored_clip(key) {
+            return vec![exact];
+        }
+        let Some((ns, slug)) = key.split_once('/') else {
+            return vec![];
+        };
+        for alt in build_alternate_keys(ns, slug) {
+            if let Some(found) = self.find_stored_clip(&alt) {
+                return vec![found];
+            }
+        }
+        // Special multi-clip or fallback rules
+        match ns {
+            "obs_count" => {
+                if let Ok(n) = slug.parse::<i32>() {
+                    let mut seq = Vec::with_capacity(2);
+                    if let Some(num) = self.find_stored_clip(&format!("number/{}", n.clamp(0, 999))) {
+                        seq.push(num);
+                    }
+                    if let Some(conn) = self.find_stored_clip("connector/stations_reporting") {
+                        seq.push(conn);
+                    }
+                    if !seq.is_empty() {
+                        return seq;
+                    }
+                }
+            }
+            "city" | "city_in" => {
+                if let Some(fb) = self.find_stored_clip("connector/your_area") {
+                    return vec![fb];
+                }
+            }
+            "high" => {
+                if let Ok(n) = slug.parse::<i32>() {
+                    if n < 0 {
+                        if let Some(t) = self.find_stored_clip(&format!("temp/{}", n.clamp(-40, 140))) {
+                            return vec![t];
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        vec![]
+    }
+
+    fn find_stored_clip(&self, key: &str) -> Option<String> {
+        if self.clip_exists(key) {
+            return Some(key.to_string());
+        }
+        let mut variants = Vec::with_capacity(5);
+        for idx in 1..=5 {
+            let candidate = format!("{key}_{idx}");
+            if self.clip_exists(&candidate) {
+                variants.push(candidate);
+            }
+        }
+        if variants.is_empty() {
+            return None;
+        }
+        let cur = self.variant_cursor.fetch_add(1, Ordering::Relaxed);
+        Some(variants[cur % variants.len()].clone())
     }
 
     pub fn resolve_clips(&self, text: &str) -> Vec<String> {
@@ -440,6 +944,7 @@ impl VoiceEngine {
     pub fn status(&self, settings: &SettingsStore) -> VoiceStatus {
         let phrase_count = self.phrases.read().map(|m| m.len()).unwrap_or(0);
         let last_text = self.last_text.read().map(|s| s.clone()).unwrap_or_default();
+        let has_pending = self.pending.read().map(|p| p.is_some()).unwrap_or(false);
         VoiceStatus {
             speaking: self.is_speaking(),
             muted: self.is_muted() || settings.is_truthy("voice_muted"),
@@ -450,24 +955,351 @@ impl VoiceEngine {
             boot_enabled: settings.is_truthy("voice_boot_enabled"),
             announce_move_enabled: settings.is_truthy("voice_announce_move"),
             active_playback: self.active_playback(),
+            has_pending,
         }
     }
+}
+
+fn parse_time_to_number_clips(raw: &str, keys: &mut Vec<String>) {
+    let Some(c) = regexes().time_hm.captures(raw) else {
+        return;
+    };
+    let mut hr = c.get(1).and_then(|m| m.as_str().parse::<i32>().ok()).unwrap_or(12);
+    let min = c.get(2).and_then(|m| m.as_str().parse::<i32>().ok()).unwrap_or(0);
+    let has_ampm = c.get(3).is_some();
+    if !has_ampm {
+        if hr == 0 {
+            hr = 12;
+        } else if hr > 12 {
+            hr -= 12;
+        }
+    }
+    keys.push(format!("number/{}", hr.clamp(1, 12)));
+    if min >= 10 {
+        keys.push(format!("number/{}", min.min(59)));
+    } else if min > 0 {
+        keys.push("digit/0".to_string());
+        keys.push(format!("number/{min}"));
+    }
+}
+
+fn parse_forecast_body(body: &str, keys: &mut Vec<String>) {
+    let rx = regexes();
+    let lower = body.to_ascii_lowercase();
+
+    if let Some(c) = rx.fc_day.captures(&lower) {
+        let ds = voice_slug(c.get(1).map(|m| m.as_str()).unwrap_or(""));
+        if !ds.is_empty() {
+            keys.push(format!("day/{ds}"));
+        }
+    }
+
+    const BODY_PHRASES: &[(&str, &str)] = &[
+        ("areas of fog", "areas_of_fog"),
+        ("patchy frost", "patchy_frost"),
+        ("clearing late", "clearing_late"),
+        ("increasing clouds", "increasing_clouds"),
+        ("decreasing clouds", "decreasing_clouds"),
+        ("wind chill", "wind_chill"),
+        ("heat index", "heat_index"),
+        ("overnight", "overnight"),
+    ];
+    for (needle, slug) in BODY_PHRASES {
+        if lower.contains(needle) {
+            keys.push(format!("forecast_body/{slug}"));
+        }
+    }
+
+    if let Some(c) = rx.fc_chance.captures(body) {
+        let what = c.get(1).map(|m| m.as_str().to_ascii_lowercase()).unwrap_or_default();
+        let kind = if what.contains("thunder") {
+            "thunderstorms"
+        } else if what.contains("snow") {
+            "snow"
+        } else if what.contains("shower") {
+            "showers"
+        } else {
+            "rain"
+        };
+        keys.push(format!("forecast_body/chance_of_{kind}"));
+        if let Some(pct) = c.get(2).and_then(|m| m.as_str().parse::<i32>().ok()) {
+            keys.push(format!("number/{}", pct.clamp(0, 100)));
+            keys.push("unit/percent".to_string());
+        }
+    } else {
+        const CONDS: &[&str] = &[
+            "scattered thunderstorms",
+            "isolated thunderstorms",
+            "showers and thunderstorms",
+            "scattered showers",
+            "isolated showers",
+            "scattered rain",
+            "isolated rain",
+            "rain showers",
+            "mostly clear",
+            "mostly sunny",
+            "partly sunny",
+            "partly cloudy",
+            "mostly cloudy",
+            "a few clouds",
+            "freezing rain",
+            "freezing drizzle",
+            "light rain",
+            "heavy rain",
+            "light snow",
+            "heavy snow",
+            "blowing snow",
+            "sunny",
+            "cloudy",
+            "overcast",
+            "clear",
+            "rain",
+            "showers",
+            "snow",
+            "thunderstorms",
+            "thunderstorm",
+            "fog",
+            "sleet",
+            "windy",
+            "breezy",
+        ];
+        for cond in CONDS {
+            if lower.contains(cond) {
+                keys.push(format!("condition/{}", condition_voice_slug(cond)));
+                break;
+            }
+        }
+    }
+
+    if let Some(c) = rx.fc_high.captures(body) {
+        keys.push("forecast_body/highs_near".to_string());
+        if let Some(t) = c.get(1).and_then(|m| m.as_str().parse::<i32>().ok()) {
+            keys.push(format!("temp/{}", t.clamp(-40, 140)));
+        }
+    }
+    if let Some(c) = rx.fc_low.captures(body) {
+        keys.push("forecast_body/lows_near".to_string());
+        if let Some(t) = c.get(1).and_then(|m| m.as_str().parse::<i32>().ok()) {
+            keys.push(format!("temp/{}", t.clamp(-40, 140)));
+        }
+    }
+}
+
+fn build_alternate_keys(ns: &str, slug: &str) -> Vec<String> {
+    let mut out = Vec::with_capacity(12);
+    match ns {
+        "city" | "city_in" => {
+            if ns == "city_in" {
+                out.push(format!("city/{slug}"));
+            }
+            for alt in build_city_alternates(slug) {
+                out.push(format!("{ns}/{alt}"));
+                if ns == "city_in" {
+                    out.push(format!("city/{alt}"));
+                }
+            }
+        }
+        "condition" => {
+            for alt in build_condition_alternates(slug) {
+                out.push(format!("condition/{alt}"));
+            }
+        }
+        "aqi" => {
+            if slug.contains("sensitive") {
+                out.push("aqi/unhealthy_sensitive".to_string());
+            }
+            if slug == "veryunhealthy" {
+                out.push("aqi/very_unhealthy".to_string());
+            }
+        }
+        "hazard" => {
+            out.push(format!("hazard/{}", slug.replace("_advisories", "_advisory")));
+            out.push(format!("hazard/{}", slug.replace("_warnings", "_warning")));
+            out.push(format!("hazard/{}", slug.replace("_watches", "_watch")));
+        }
+        "forecast_body" => match slug {
+            "chance_of_tstorms" | "chance_of_tstms" => {
+                out.push("forecast_body/chance_of_thunderstorms".to_string());
+            }
+            "chance_of_rain_showers" => out.push("forecast_body/chance_of_showers".to_string()),
+            "chance_of_precipitation" | "chance_of_precip" => {
+                out.push("forecast_body/chance_of_rain".to_string());
+                out.push("forecast_body/chance_of_showers".to_string());
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+    out.retain(|k| k != &format!("{ns}/{slug}"));
+    out
+}
+
+fn build_city_alternates(slug: &str) -> Vec<String> {
+    let rx = regexes();
+    let s1 = rx.city_suffix_1.replace(slug, "");
+    let s2 = rx.city_suffix_2.replace(&s1, "");
+    let s3 = rx.city_suffix_3.replace(&s2, "");
+    let base = rx.city_suffix_4.replace(&s3, "").to_string();
+    let mut out = Vec::with_capacity(4);
+    if !base.is_empty() && base != slug {
+        out.push(base.clone());
+    }
+    if let Some(rest) = base.strip_prefix("saint_") {
+        out.push(format!("st_{rest}"));
+    } else if let Some(rest) = base.strip_prefix("st_") {
+        out.push(format!("saint_{rest}"));
+    }
+    out
+}
+
+fn build_condition_alternates(slug: &str) -> Vec<String> {
+    let cleaned = slug
+        .replace("_skies", "")
+        .replace("_conditions", "")
+        .replace("_weather", "");
+    let mut out = Vec::with_capacity(8);
+    let mapped: &[&str] = match cleaned.as_str() {
+        "a_few_clouds" | "few_clouds" => &["partly_cloudy", "mostly_clear"],
+        "fair_skies" => &["fair", "clear"],
+        "mostly_clear_skies" | "clear_night" => &["mostly_clear", "clear"],
+        "mostly_cloudy_skies" => &["mostly_cloudy", "cloudy"],
+        "partly_sunny" => &["mostly_sunny", "partly_cloudy"],
+        "partly_cloudy_night" => &["partly_cloudy"],
+        "rain_showers" | "rain_shower" => &["showers", "rain"],
+        "light_showers" => &["showers", "light_rain"],
+        "showers_and_thunderstorms" | "showers_thunderstorms" => &["showers_tstorms", "thunderstorms"],
+        "scattered_showers_and_thunderstorms" => &["showers_tstorms", "scattered_thunderstorms"],
+        "isolated_showers_and_thunderstorms" => &["showers_tstorms", "isolated_thunderstorms"],
+        "wintry_precipitation" => &["wintry_mix", "sleet"],
+        "drizzle" | "light_drizzle" => &["light_rain", "rain"],
+        "freezing_drizzle" => &["freezing_rain"],
+        "flurries" | "snow_showers" => &["light_snow", "snow"],
+        "blizzard" => &["heavy_snow", "blowing_snow"],
+        _ => &[],
+    };
+    for m in mapped {
+        out.push((*m).to_string());
+    }
+    if cleaned != slug {
+        out.push(cleaned.clone());
+    }
+    if cleaned.contains("thunder") {
+        if cleaned.contains("isolated") {
+            out.push("isolated_thunderstorms".to_string());
+        } else if cleaned.contains("scattered") {
+            out.push("scattered_thunderstorms".to_string());
+        } else if cleaned.contains("showers") {
+            out.push("showers_tstorms".to_string());
+        }
+        out.push("thunderstorms".to_string());
+    }
+    if cleaned.contains("rain") {
+        if cleaned.contains("light") {
+            out.push("light_rain".to_string());
+        } else if cleaned.contains("heavy") {
+            out.push("heavy_rain".to_string());
+        } else if cleaned.contains("isolated") {
+            out.push("isolated_rain".to_string());
+        } else if cleaned.contains("scattered") {
+            out.push("scattered_rain".to_string());
+        }
+        out.push("rain".to_string());
+    }
+    if cleaned.contains("snow") {
+        if cleaned.contains("light") {
+            out.push("light_snow".to_string());
+        } else if cleaned.contains("heavy") {
+            out.push("heavy_snow".to_string());
+        } else if cleaned.contains("blowing") {
+            out.push("blowing_snow".to_string());
+        }
+        out.push("snow".to_string());
+    }
+    if cleaned.contains("mostly") && cleaned.contains("sun") {
+        out.push("mostly_sunny".to_string());
+    } else if cleaned.contains("partly") && cleaned.contains("cloud") {
+        out.push("partly_cloudy".to_string());
+    } else if cleaned.contains("mostly") && cleaned.contains("cloud") {
+        out.push("mostly_cloudy".to_string());
+    } else if cleaned.contains("overcast") {
+        out.push("overcast".to_string());
+    } else if cleaned.contains("cloud") {
+        out.push("cloudy".to_string());
+    } else if cleaned.contains("clear") {
+        out.push("clear".to_string());
+    }
+    if cleaned.contains("fog") {
+        out.push("fog".to_string());
+    }
+    if cleaned.contains("haze") {
+        out.push("haze".to_string());
+    }
+    if cleaned.contains("smoke") {
+        out.push("smoke".to_string());
+    }
+    if cleaned.contains("breezy") {
+        out.push("breezy".to_string());
+    }
+    if cleaned.contains("wind") {
+        out.push("windy".to_string());
+    }
+    out
 }
 
 fn is_safe_rel_path(s: &str) -> bool {
     !s.is_empty() && !s.contains("..") && !s.contains('\\') && !s.starts_with('/')
 }
 
-fn slugify(s: &str) -> String {
-    s.trim()
+fn voice_slug(s: &str) -> String {
+    let pre = s
+        .trim()
         .to_ascii_lowercase()
-        .chars()
+        .replace('&', " and ")
+        .replace(['.', '\''], "")
+        .replace('/', "_");
+    pre.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect::<String>()
         .split('_')
         .filter(|p| !p.is_empty())
         .collect::<Vec<_>>()
         .join("_")
+}
+
+fn condition_voice_slug(s: &str) -> String {
+    let slug = voice_slug(s);
+    match slug.as_str() {
+        "fair_skies" => "fair".to_string(),
+        "mostly_clear_skies" => "mostly_clear".to_string(),
+        "mostly_cloudy_skies" => "mostly_cloudy".to_string(),
+        "a_few_clouds" | "few_clouds" => "partly_cloudy".to_string(),
+        "partly_sunny" => "mostly_sunny".to_string(),
+        _ if slug.contains("showers") && slug.contains("thunder") => "showers_tstorms".to_string(),
+        _ if slug.contains("isolated") && slug.contains("thunder") => {
+            "isolated_thunderstorms".to_string()
+        }
+        _ if slug.contains("scattered") && slug.contains("thunder") => {
+            "scattered_thunderstorms".to_string()
+        }
+        _ => slug,
+    }
+}
+
+fn aqi_voice_slug(s: &str) -> &'static str {
+    let slug = voice_slug(s);
+    if slug.contains("very_unhealthy") {
+        "very_unhealthy"
+    } else if slug.contains("sensitive") {
+        "unhealthy_sensitive"
+    } else if slug.contains("hazardous") {
+        "hazardous"
+    } else if slug.contains("unhealthy") {
+        "unhealthy"
+    } else if slug.contains("moderate") {
+        "moderate"
+    } else {
+        "good"
+    }
 }
 
 fn state_code_to_slug(code: &str) -> Option<&'static str> {
@@ -522,6 +1354,7 @@ fn state_code_to_slug(code: &str) -> Option<&'static str> {
         "WV" => Some("west_virginia"),
         "WI" => Some("wisconsin"),
         "WY" => Some("wyoming"),
+        "DC" => Some("district_of_columbia"),
         _ => None,
     }
 }
@@ -546,6 +1379,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("freemeo_voice_{}", rand::random::<u64>()));
         let store = SettingsStore::open(&dir).unwrap();
         (dir, store)
+    }
+
+    fn touch_clips(vdir: &Path, list: &[&str]) {
+        for rel in list {
+            let p = vdir.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, b"mp3").unwrap();
+        }
     }
 
     #[test]
@@ -580,7 +1421,7 @@ mod tests {
         settings.set("voice_boot_enabled", "true").unwrap();
         let boot_ok = engine.speak("Booting", SpeakTrigger::Boot, &settings);
         assert!(boot_ok.accepted);
-        engine.finish(boot_ok.generation);
+        assert!(engine.finish(boot_ok.generation).is_none());
         assert!(!engine.is_speaking());
 
         let _ = fs::remove_dir_all(&dir);
@@ -590,17 +1431,16 @@ mod tests {
     fn weather_clip_builder_and_path_safety() {
         let (dir, settings) = test_settings();
         let vdir = dir.join("voice");
-        for rel in [
-            "transition/current_intro_1.mp3",
-            "temp/41.mp3",
-            "condition/clear.mp3",
-            "city_in/cassville.mp3",
-            "state/west_virginia.mp3",
-        ] {
-            let p = vdir.join(rel);
-            fs::create_dir_all(p.parent().unwrap()).unwrap();
-            fs::write(p, b"mp3").unwrap();
-        }
+        touch_clips(
+            &vdir,
+            &[
+                "transition/current_intro_1.mp3",
+                "temp/41.mp3",
+                "condition/clear.mp3",
+                "city_in/cassville.mp3",
+                "state/west_virginia.mp3",
+            ],
+        );
         let engine = VoiceEngine::new();
         assert_eq!(engine.set_voice_dir(&vdir), 5);
         assert!(engine.resolve_voice_file("../secret.mp3").is_err());
@@ -624,6 +1464,188 @@ mod tests {
         assert!(engine.active_playback().is_some());
         engine.stop();
         assert!(engine.active_playback().is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn twc_screen_parser_covers_all_on_the_8s_screens() {
+        let engine = VoiceEngine::new();
+
+        assert_eq!(
+            engine.text_to_clip_keys("Now it's time for your Local on the 8's"),
+            vec!["template/on_the_8s"]
+        );
+        assert_eq!(
+            engine.text_to_clip_keys("Currently 45 degrees and Clear in Cassville"),
+            vec![
+                "transition/current_intro",
+                "city_in/cassville",
+                "temp/45",
+                "condition/clear",
+            ]
+        );
+        assert_eq!(
+            engine.text_to_clip_keys(
+                "Latest observations. 12 stations reporting, including Morgantown, with an average temperature of 44"
+            ),
+            vec![
+                "transition/observations_intro",
+                "obs_count/12",
+                "connector/including",
+                "city/morgantown",
+                "connector/with_avg_temp",
+                "temp/44",
+                "connector/for_surrounding",
+            ]
+        );
+        let ext = engine.text_to_clip_keys(
+            "Extended forecast. Monday, Sunny, high 55, low 34. Tuesday, Mostly Cloudy, high 49, low 31."
+        );
+        assert_eq!(
+            ext,
+            vec![
+                "transition/extended_intro",
+                "day/monday",
+                "condition/sunny",
+                "high/55",
+                "low/34",
+                "day/tuesday",
+                "condition/mostly_cloudy",
+                "high/49",
+                "low/31",
+            ]
+        );
+        let ext_cont = engine.text_to_clip_keys("And continuing. Wednesday, Rain, high 46, low 30.");
+        assert_eq!(ext_cont[0], "transition/extended_cont");
+
+        let alm = engine.text_to_clip_keys("The almanac. Sunrise at 7:05 AM, sunset at 5:22 PM");
+        assert_eq!(
+            alm,
+            vec![
+                "transition/almanac_intro",
+                "connector/sunrise_at",
+                "number/7",
+                "digit/0",
+                "number/5",
+                "connector/sunset_at",
+                "number/5",
+                "number/22",
+            ]
+        );
+
+        let lf = engine.text_to_clip_keys(
+            "Local forecast. Mostly clear with lows near 30. Chance of rain 30 percent overnight."
+        );
+        assert!(lf[0].starts_with("transition/forecast_"));
+        assert!(lf.contains(&"condition/mostly_clear".to_string()));
+        assert!(lf.contains(&"forecast_body/lows_near".to_string()));
+        assert!(lf.contains(&"temp/30".to_string()));
+        assert!(lf.contains(&"forecast_body/chance_of_rain".to_string()));
+        assert!(lf.contains(&"number/30".to_string()));
+        assert!(lf.contains(&"unit/percent".to_string()));
+
+        assert_eq!(
+            engine.text_to_clip_keys("Your hourly forecast"),
+            vec!["transition/hourly_intro"]
+        );
+        assert_eq!(
+            engine.text_to_clip_keys("Hourly temperature graph"),
+            vec!["transition/hourly_graph"]
+        );
+        assert_eq!(
+            engine.text_to_clip_keys("Regional observations"),
+            vec!["transition/regional_intro"]
+        );
+        assert_eq!(
+            engine.text_to_clip_keys("The travel forecast"),
+            vec!["transition/travel_intro"]
+        );
+        assert_eq!(
+            engine.text_to_clip_keys("Storm prediction center outlook"),
+            vec!["transition/spc_intro"]
+        );
+        assert_eq!(
+            engine.text_to_clip_keys("Your local doppler radar for Cassville"),
+            vec!["transition/radar_for", "city/cassville"]
+        );
+        assert_eq!(
+            engine.text_to_clip_keys("Local area map for Cassville"),
+            vec!["transition/traffic_intro", "city/cassville"]
+        );
+        assert_eq!(
+            engine.text_to_clip_keys("Emergency alert. Tornado Warning. Take cover."),
+            vec!["transition/hazard_intro", "hazard/tornado_warning", "connector/for_area"]
+        );
+        assert_eq!(
+            engine.text_to_clip_keys("The air quality index is 28, Good"),
+            vec!["transition/aqi_intro", "aqi/good", "connector/aqi_value", "number/28"]
+        );
+        assert_eq!(
+            engine.text_to_clip_keys("Pollen forecast. Tree pollen is high."),
+            vec!["transition/pollen_intro", "pollen/tree", "pollen/is_high"]
+        );
+    }
+
+    #[test]
+    fn weather_cycle_single_slot_queue_and_fallbacks() {
+        let (dir, settings) = test_settings();
+        let vdir = dir.join("voice");
+        touch_clips(
+            &vdir,
+            &[
+                "template/on_the_8s_1.mp3",
+                "template/on_the_8s_2.mp3",
+                "transition/current_intro_1.mp3",
+                "transition/hourly_intro_1.mp3",
+                "transition/travel_intro_1.mp3",
+                "temp/-5.mp3",
+                "number/25.mp3",
+                "connector/stations_reporting.mp3",
+                "connector/your_area.mp3",
+            ],
+        );
+        let engine = VoiceEngine::new();
+        engine.set_voice_dir(&vdir);
+
+        // Fallback rules: negative high -> temp, obs_count > 20 -> number + stations_reporting, unknown city -> your_area
+        assert_eq!(
+            engine.resolve_playable_clips(&["high/-5".into(), "obs_count/25".into(), "city_in/unknown_town_airport".into()]),
+            vec!["temp/-5", "number/25", "connector/stations_reporting", "connector/your_area"]
+        );
+
+        // Variant rotation alternates between on_the_8s_1 and on_the_8s_2
+        let v1 = engine.resolve_playable_clips(&["template/on_the_8s".into()]);
+        let v2 = engine.resolve_playable_clips(&["template/on_the_8s".into()]);
+        assert_ne!(v1, v2);
+
+        // 1-slot WeatherCycle pending queue: latest screen replaces older pending
+        let intro = engine.speak("Now it's time for your Local on the 8's", SpeakTrigger::WeatherCycle, &settings);
+        assert!(intro.accepted);
+        assert_eq!(intro.reason, "started");
+
+        let q1 = engine.speak("Your hourly forecast", SpeakTrigger::WeatherCycle, &settings);
+        assert!(q1.accepted);
+        assert_eq!(q1.reason, "queued");
+
+        let q2 = engine.speak("The travel forecast", SpeakTrigger::WeatherCycle, &settings);
+        assert!(q2.accepted);
+        assert_eq!(q2.reason, "queued");
+
+        let promoted = engine.finish(intro.generation).expect("pending screen promoted");
+        assert_eq!(promoted.text, "The travel forecast");
+        assert_eq!(promoted.clip_urls, vec!["/voice/transition/travel_intro_1.mp3"]);
+        assert!(engine.is_speaking());
+
+        // Stop clears active and pending immediately
+        engine.stop();
+        assert!(!engine.is_speaking());
+        assert!(engine.active_playback().is_none());
+
+        // Unmapped text when voice_dir is set must NOT lock speaking state
+        let unmapped = engine.speak("xyzzy foobar", SpeakTrigger::WeatherCycle, &settings);
+        assert!(!unmapped.accepted);
+        assert!(!engine.is_speaking());
 
         let _ = fs::remove_dir_all(&dir);
     }

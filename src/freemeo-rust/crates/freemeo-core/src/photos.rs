@@ -11,6 +11,7 @@ use crate::{CoreError, Result};
 const ALLOWED_EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp"];
 pub const MAX_PHOTOS: usize = 2000;
 pub const MAX_PHOTO_BYTES: usize = 20 * 1024 * 1024;
+const MIN_PHOTO_BYTES: u64 = 256;
 const MAX_RECEIPTS: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,15 +51,28 @@ struct PhotoInner {
 
 pub struct PhotoManager {
     photos_dir: PathBuf,
+    cache_dir: PathBuf,
     inner: RwLock<PhotoInner>,
 }
 
 impl PhotoManager {
     pub fn open(photos_dir: impl AsRef<Path>) -> Result<Self> {
         let photos_dir = photos_dir.as_ref().to_path_buf();
+        let cache_dir = photos_dir.join(".cache");
+        Self::open_with_cache(photos_dir, cache_dir)
+    }
+
+    pub fn open_with_cache(
+        photos_dir: impl AsRef<Path>,
+        cache_dir: impl AsRef<Path>,
+    ) -> Result<Self> {
+        let photos_dir = photos_dir.as_ref().to_path_buf();
+        let cache_dir = cache_dir.as_ref().to_path_buf();
         let _ = fs::create_dir_all(&photos_dir);
+        let _ = fs::create_dir_all(&cache_dir);
         let mgr = Self {
             photos_dir,
+            cache_dir,
             inner: RwLock::new(PhotoInner {
                 mode: DisplayMode::Photo,
                 running: true,
@@ -93,6 +107,9 @@ impl PhotoManager {
                     continue;
                 }
                 let meta = entry.metadata()?;
+                if meta.len() < MIN_PHOTO_BYTES {
+                    continue;
+                }
                 let modified_ms = meta
                     .modified()
                     .ok()
@@ -206,6 +223,54 @@ impl PhotoManager {
             .and_then(|g| g.entries.get(g.index).map(|e| e.name.clone()))
     }
 
+    pub fn current_entry(&self) -> Option<PhotoEntry> {
+        self.inner
+            .read()
+            .ok()
+            .and_then(|g| g.entries.get(g.index).cloned())
+    }
+
+    pub fn upcoming_photos(&self, count: usize) -> Vec<PhotoEntry> {
+        let limit = count.min(8);
+        if limit == 0 {
+            return Vec::new();
+        }
+        let Ok(g) = self.inner.read() else {
+            return Vec::new();
+        };
+        let len = g.entries.len();
+        if len <= 1 {
+            return Vec::new();
+        }
+        let take = limit.min(len - 1);
+        let mut out = Vec::with_capacity(take);
+        for offset in 1..=take {
+            out.push(g.entries[(g.index + offset) % len].clone());
+        }
+        out
+    }
+
+    pub fn resolve_cached_variant(&self, name: &str, tier: &str) -> Result<(PathBuf, &'static str)> {
+        let orig = self.resolve_file(name)?;
+        let mime = photo_mime_from_name(name);
+        if tier != "display" && tier != "thumb" {
+            return Ok((orig, mime));
+        }
+        let size_bytes = fs::metadata(&orig).map(|m| m.len()).unwrap_or(0);
+        if size_bytes >= MIN_PHOTO_BYTES {
+            let cached = self
+                .cache_dir
+                .join(tier)
+                .join(format!("{name}.{size_bytes}.webp"));
+            if let Ok(meta) = fs::metadata(&cached) {
+                if meta.is_file() && meta.len() > 0 {
+                    return Ok((cached, "image/webp"));
+                }
+            }
+        }
+        Ok((orig, mime))
+    }
+
     pub fn next_photo(&self) -> Option<String> {
         let mut g = self.inner.write().ok()?;
         if g.entries.is_empty() {
@@ -271,6 +336,19 @@ impl PhotoManager {
     }
 }
 
+fn photo_mime_from_name(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else {
+        "image/jpeg"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,8 +358,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("freemeo_photo_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("a.jpg"), b"aaa").unwrap();
-        fs::write(dir.join("b.jpg"), b"bbb").unwrap();
+        let data = vec![b'x'; 512];
+        fs::write(dir.join("a.jpg"), &data).unwrap();
+        fs::write(dir.join("b.jpg"), &data).unwrap();
 
         let mgr = PhotoManager::open(&dir).unwrap();
         assert_eq!(mgr.current_photo().as_deref(), Some("a.jpg"));
@@ -294,5 +373,45 @@ mod tests {
         assert_eq!(mgr.current_photo().as_deref(), Some("b.jpg"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn filters_corrupt_stubs_upcoming_wraps_and_variant_cache() {
+        let base = std::env::temp_dir().join(format!("freemeo_photo_cache_{}", std::process::id()));
+        let photos = base.join("photos");
+        let cache = base.join("cache");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&photos).unwrap();
+        fs::create_dir_all(cache.join("display")).unwrap();
+
+        let stub = vec![b's'; 79];
+        let a_data = vec![b'a'; 600];
+        let b_data = vec![b'b'; 700];
+        let c_data = vec![b'c'; 800];
+        fs::write(photos.join("alpha3_test.jpg"), &stub).unwrap();
+        fs::write(photos.join("a.webp"), &a_data).unwrap();
+        fs::write(photos.join("b.jpg"), &b_data).unwrap();
+        fs::write(photos.join("c.png"), &c_data).unwrap();
+
+        let mgr = PhotoManager::open_with_cache(&photos, &cache).unwrap();
+        assert_eq!(mgr.count(), 3);
+        let up = mgr.upcoming_photos(4);
+        assert_eq!(up.len(), 2);
+        assert_eq!(up[0].name, "b.jpg");
+        assert_eq!(up[1].name, "c.png");
+
+        // Cache miss falls back to original.
+        let (p_miss, mime_miss) = mgr.resolve_cached_variant("b.jpg", "display").unwrap();
+        assert_eq!(p_miss, photos.join("b.jpg"));
+        assert_eq!(mime_miss, "image/jpeg");
+
+        // Cache hit serves webp variant.
+        let cached_path = cache.join("display").join("b.jpg.700.webp");
+        fs::write(&cached_path, b"RIFFwebp").unwrap();
+        let (p_hit, mime_hit) = mgr.resolve_cached_variant("b.jpg", "display").unwrap();
+        assert_eq!(p_hit, cached_path);
+        assert_eq!(mime_hit, "image/webp");
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

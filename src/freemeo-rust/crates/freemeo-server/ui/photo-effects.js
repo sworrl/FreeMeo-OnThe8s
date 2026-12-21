@@ -744,6 +744,8 @@
     var img = document.createElement('img');
     if (cls) img.className = cls;
     img.alt = '';
+    img.decoding = 'sync';
+    img.loading = 'eager';
     img.src = url;
     return img;
   }

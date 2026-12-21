@@ -23,14 +23,31 @@ use crate::state::AppState;
 const CONTROL_HTML: &str = include_str!("../ui/control.html");
 const MAX_PROXY_BYTES: usize = 8 * 1024 * 1024;
 const APPASSETS_PREFIX: &str = "https://appassets.androidplatform.net/assets/";
-const KIOSK_INJECT_SCRIPTS: [&str; 6] = [
+const KIOSK_INJECT_SCRIPTS: [&str; 7] = [
     "/assets/location.js",
     "/assets/music.js",
     "/assets/settings.js",
     "/assets/displays.js",
     "/assets/overlay.js",
     "/assets/weather-bridge.js",
+    "/assets/voice-announcer.js",
 ];
+
+pub fn spawn_voice_timeout(s: Arc<AppState>, mut gen: u64, mut clip_count: usize) {
+    tokio::spawn(async move {
+        // Iterative bounded loop (at most 16 chained promotions)
+        for _ in 0..16 {
+            let wait_secs = ((clip_count as u64).saturating_mul(3) + 8).clamp(12, 45);
+            tokio::time::sleep(Duration::from_secs(wait_secs)).await;
+            if let Some(promoted) = s.voice.finish(gen) {
+                gen = promoted.generation;
+                clip_count = promoted.clip_urls.len();
+            } else {
+                break;
+            }
+        }
+    });
+}
 
 fn proxy_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -562,7 +579,18 @@ async fn handle_location_set(
 
 async fn handle_mode_weather(State(s): State<Arc<AppState>>) -> Json<Value> {
     s.photos.set_mode(DisplayMode::Weather);
-    s.voice.set_muted(s.settings.is_truthy("voice_muted"));
+    let muted = s.settings.is_truthy("voice_muted");
+    s.voice.set_muted(muted);
+    if !s.photos.is_night_mode() && !muted {
+        let outcome = s.voice.speak(
+            "Now it's time for your Local on the 8's",
+            SpeakTrigger::WeatherCycle,
+            &s.settings,
+        );
+        if outcome.accepted && outcome.reason == "started" {
+            spawn_voice_timeout(s.clone(), outcome.generation, outcome.clip_urls.len());
+        }
+    }
     Json(json!({ "status": "ok", "mode": "WEATHER" }))
 }
 
@@ -644,18 +672,31 @@ async fn handle_speak(State(s): State<Arc<AppState>>, Json(b): Json<SpeakBody>) 
         Some("alarm") => SpeakTrigger::Alarm,
         _ => SpeakTrigger::Manual,
     };
+    if s.photos.is_night_mode() {
+        return Json(json!({
+            "accepted": false,
+            "reason": "night mode",
+            "generation": s.voice.generation(),
+            "clips": [],
+            "clip_urls": [],
+        }));
+    }
+    if trigger == SpeakTrigger::WeatherCycle && s.photos.mode() != DisplayMode::Weather {
+        return Json(json!({
+            "accepted": false,
+            "reason": "not in weather mode",
+            "generation": s.voice.generation(),
+            "clips": [],
+            "clip_urls": [],
+        }));
+    }
     let outcome = if let Some(ref clips) = b.clips {
         s.voice.speak_clips(clips, &b.text, trigger, &s.settings)
     } else {
         s.voice.speak(&b.text, trigger, &s.settings)
     };
-    if outcome.accepted {
-        let s2 = s.clone();
-        let gen = outcome.generation;
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(25)).await;
-            s2.voice.finish(gen);
-        });
+    if outcome.accepted && outcome.reason == "started" {
+        spawn_voice_timeout(s.clone(), outcome.generation, outcome.clip_urls.len());
     }
     Json(serde_json::to_value(outcome).unwrap_or_else(|_| json!({})))
 }
@@ -670,13 +711,8 @@ async fn handle_speak_weather(State(s): State<Arc<AppState>>) -> Json<Value> {
     let outcome = s
         .voice
         .speak_clips(&clips, &label, SpeakTrigger::Manual, &s.settings);
-    if outcome.accepted {
-        let s2 = s.clone();
-        let gen = outcome.generation;
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(25)).await;
-            s2.voice.finish(gen);
-        });
+    if outcome.accepted && outcome.reason == "started" {
+        spawn_voice_timeout(s.clone(), outcome.generation, outcome.clip_urls.len());
     }
     Json(serde_json::to_value(outcome).unwrap_or_else(|_| json!({})))
 }
@@ -699,7 +735,9 @@ async fn handle_voice_ack(
     State(s): State<Arc<AppState>>,
     Json(b): Json<VoiceAckBody>,
 ) -> Json<Value> {
-    s.voice.finish(b.generation);
+    if let Some(promoted) = s.voice.finish(b.generation) {
+        spawn_voice_timeout(s.clone(), promoted.generation, promoted.clip_urls.len());
+    }
     Json(json!({ "status": "ok", "generation": b.generation }))
 }
 
@@ -747,11 +785,15 @@ async fn handle_voice_rescan(State(s): State<Arc<AppState>>) -> Json<Value> {
 }
 
 async fn handle_photos_status(State(s): State<Arc<AppState>>) -> Json<Value> {
+    let current_meta = s.photos.current_entry();
+    let upcoming = s.photos.upcoming_photos(4);
     Json(json!({
         "enabled": s.settings.is_truthy("photos_enabled"),
         "mode": s.photos.mode().as_str(),
         "count": s.photos.count(),
-        "current": s.photos.current_photo(),
+        "current": current_meta.as_ref().map(|e| e.name.clone()),
+        "current_meta": current_meta,
+        "upcoming": upcoming,
     }))
 }
 
@@ -782,6 +824,13 @@ struct NameQuery {
     name: String,
 }
 
+#[derive(Deserialize)]
+struct PhotoFileQuery {
+    name: String,
+    tier: Option<String>,
+    v: Option<String>,
+}
+
 async fn handle_photos_upload(
     State(s): State<Arc<AppState>>,
     Query(q): Query<NameQuery>,
@@ -793,15 +842,31 @@ async fn handle_photos_upload(
     }
 }
 
-async fn handle_photos_file(State(s): State<Arc<AppState>>, Query(q): Query<NameQuery>) -> Response {
-    let Ok(path) = s.photos.resolve_file(&q.name) else {
-        return (StatusCode::NOT_FOUND, "photo not found").into_response();
+async fn handle_photos_file(
+    State(s): State<Arc<AppState>>,
+    Query(q): Query<PhotoFileQuery>,
+) -> Response {
+    let (path, mime) = if let Some(tier) = q.tier.as_deref() {
+        match s.photos.resolve_cached_variant(&q.name, tier) {
+            Ok(pair) => pair,
+            Err(_) => return (StatusCode::NOT_FOUND, "photo not found").into_response(),
+        }
+    } else {
+        match s.photos.resolve_file(&q.name) {
+            Ok(p) => (p, mime_for(&q.name)),
+            Err(_) => return (StatusCode::NOT_FOUND, "photo not found").into_response(),
+        }
+    };
+    let cache_ctrl = if q.v.is_some() {
+        "public, max-age=604800, immutable"
+    } else {
+        "public, max-age=3600"
     };
     match tokio::fs::read(&path).await {
         Ok(bytes) => (
             [
-                (header::CONTENT_TYPE, mime_for(&q.name)),
-                (header::CACHE_CONTROL, "public, max-age=3600"),
+                (header::CONTENT_TYPE, mime),
+                (header::CACHE_CONTROL, cache_ctrl),
             ],
             bytes,
         )
@@ -1068,7 +1133,14 @@ async fn serve_static_asset(base: &std::path::Path, raw_rel: &str, rewrite_appas
         match tokio::fs::read_to_string(&path).await {
             Ok(text) => {
                 let rewritten = text.replace(APPASSETS_PREFIX, "/assets/");
-                return ([(header::CONTENT_TYPE, mime)], rewritten).into_response();
+                return (
+                    [
+                        (header::CONTENT_TYPE, mime),
+                        (header::CACHE_CONTROL, "no-store"),
+                    ],
+                    rewritten,
+                )
+                    .into_response();
             }
             Err(_) => {
                 // Fall back to raw bytes if non-UTF-8
@@ -1127,7 +1199,14 @@ else{{window.addEventListener('load',function(){{loadNext(0);}});}}
     } else {
         html.push_str(&tail_inject);
     }
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        html,
+    )
+        .into_response()
 }
 
 fn format_minutes_12h(minutes: i32) -> String {
@@ -1539,7 +1618,7 @@ window.Android={{
   isNightModeActive:function(){{return NIGHT;}},
   getMergedWeather:function(){{return JSON.stringify(MERGED);}},
   onWeatherCycleComplete:function(){{try{{parent.postMessage({{type:'weatherCycleComplete'}},'*');}}catch(e){{}}}},
-  speak:function(text){{if(text)postJson('/api/speak',{{text:String(text)}});}},
+  speak:function(text){{if(text)postJson('/api/speak',{{text:String(text),trigger:'weather_cycle'}});}},
   setTtsEnabled:function(enabled){{SETTINGS.voice_muted=enabled?'false':'true';postJson('/api/settings/set',{{voice_muted:SETTINGS.voice_muted}});}},
   requestLocation:function(){{}},
   saveLocation:function(lat,lon){{LAT=Number(lat);LON=Number(lon);SETTINGS.lat=String(LAT);SETTINGS.lon=String(LON);postJson('/api/location/set',{{lat:LAT,lon:LON}});}},
@@ -1586,16 +1665,29 @@ window.addEventListener('message',function(ev){{
       }}
     }};
     window._ot8CycleActive=(SETTINGS.photos_enabled!=='false');
+    if(window._ot8ResetVoiceCycle)window._ot8ResetVoiceCycle();
     if(window.resetDisplayCycle)window.resetDisplayCycle();
     if(window.musicSetEnabled)window.musicSetEnabled(SETTINGS.music_enabled!=='0'&&!NIGHT);
   }}else if(m.type==='ot8PauseCycle'){{
     window._ot8CycleActive=false;
+    if(window._ot8PauseVoiceCycle)window._ot8PauseVoiceCycle();
     if(window.musicSetEnabled)window.musicSetEnabled(false);
+  }}else if(m.type==='ot8MusicDuck'){{
+    if(window.musicDuck)window.musicDuck();
+  }}else if(m.type==='ot8MusicUnduck'){{
+    if(window.musicUnduck)window.musicUnduck();
   }}
 }});
 }})();"#
     );
-    ([(header::CONTENT_TYPE, "application/javascript; charset=utf-8")], js).into_response()
+    (
+        [
+            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        js,
+    )
+        .into_response()
 }
 
 fn mime_for(path: &str) -> &'static str {

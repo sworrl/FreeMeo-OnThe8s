@@ -42,8 +42,14 @@ pub struct AppState {
 impl AppState {
     pub fn init(cfg: ServerConfig) -> freemeo_core::Result<Arc<Self>> {
         let settings = SettingsStore::open(&cfg.data_dir)?;
+        if settings.get("voice_muted").is_none() {
+            let _ = settings.set("voice_muted", "false");
+        }
+        if settings.get("tts_enabled").is_none() {
+            let _ = settings.set("tts_enabled", "true");
+        }
         let plugins = PluginManager::load(&cfg.assets_dir, &cfg.data_dir)?;
-        let photos = PhotoManager::open(&cfg.photos_dir)?;
+        let photos = PhotoManager::open_with_cache(&cfg.photos_dir, cfg.data_dir.join("photo_cache"))?;
         let pairing = PairingManager::open(&cfg.data_dir, &cfg.device_seed)?;
         let music = MusicController::from_settings(&settings);
         let host = HostManager::open(&cfg.data_dir)?;
@@ -150,12 +156,11 @@ impl AppState {
                                     &s.settings,
                                 );
                                 if outcome.accepted {
-                                    let s2 = s.clone();
-                                    let gen = outcome.generation;
-                                    tokio::spawn(async move {
-                                        tokio::time::sleep(Duration::from_secs(25)).await;
-                                        s2.voice.finish(gen);
-                                    });
+                                    crate::api::spawn_voice_timeout(
+                                        s.clone(),
+                                        outcome.generation,
+                                        outcome.clip_urls.len(),
+                                    );
                                 }
                             }
                         }
