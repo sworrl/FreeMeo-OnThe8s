@@ -97,6 +97,16 @@ impl AppState {
         let s = self.clone();
         tokio::spawn(async move {
             loop {
+                if s.settings.get_or("location_mode", "auto") == "auto"
+                    && !s.settings.is_truthy("location_detected")
+                {
+                    if let Some((det_lat, det_lon)) = detect_ip_location(&s.http).await {
+                        let _ = s.settings.set("lat", &format!("{det_lat:.4}"));
+                        let _ = s.settings.set("lon", &format!("{det_lon:.4}"));
+                        let _ = s.settings.set("location_detected", "true");
+                        info!("Auto-detected frame location via IP: {det_lat:.4}, {det_lon:.4}");
+                    }
+                }
                 let lat = s.settings.get_f64("lat", 39.7033);
                 let lon = s.settings.get_f64("lon", -80.0682);
                 let _ = s.weather.refresh_if_needed(&s.http, lat, lon, false).await;
@@ -184,4 +194,62 @@ impl AppState {
     pub fn app_uptime_sec(&self) -> u64 {
         self.started_at.elapsed().as_secs()
     }
+}
+
+async fn detect_ip_location(client: &reqwest::Client) -> Option<(f64, f64)> {
+    // Primary: ipinfo.io ("loc": "lat,lon")
+    if let Ok(resp) = client
+        .get("https://ipinfo.io/json")
+        .header("User-Agent", "FreeMeo-OnThe8s/1.0")
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(val) = resp.json::<serde_json::Value>().await {
+                if let Some(loc) = val.get("loc").and_then(|v| v.as_str()) {
+                    let mut parts = loc.split(',');
+                    if let (Some(lat_s), Some(lon_s)) = (parts.next(), parts.next()) {
+                        if let (Ok(lat), Ok(lon)) =
+                            (lat_s.trim().parse::<f64>(), lon_s.trim().parse::<f64>())
+                        {
+                            if valid_geo_pair(lat, lon) {
+                                return Some((lat, lon));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback: ipapi.co ("latitude": f64, "longitude": f64)
+    if let Ok(resp) = client
+        .get("https://ipapi.co/json/")
+        .header("User-Agent", "FreeMeo-OnThe8s/1.0")
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(val) = resp.json::<serde_json::Value>().await {
+                if let (Some(lat), Some(lon)) = (
+                    val.get("latitude").and_then(|v| v.as_f64()),
+                    val.get("longitude").and_then(|v| v.as_f64()),
+                ) {
+                    if valid_geo_pair(lat, lon) {
+                        return Some((lat, lon));
+                    }
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn valid_geo_pair(lat: f64, lon: f64) -> bool {
+    lat.is_finite()
+        && lon.is_finite()
+        && (-90.0..=90.0).contains(&lat)
+        && (-180.0..=180.0).contains(&lon)
+        && (lat.abs() > 0.001 || lon.abs() > 0.001)
 }

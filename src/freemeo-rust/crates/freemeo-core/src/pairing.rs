@@ -51,6 +51,17 @@ pub struct CompletePairingReq<'a> {
     pub signature: &'a str,
 }
 
+pub struct CompletePairingV1Req<'a> {
+    pub pairing_id: &'a str,
+    pub phone_id: &'a str,
+    pub phone_name: &'a str,
+    pub app_cert_hash: &'a str,
+    pub timestamp_s: i64,
+    pub nonce: &'a str,
+    pub raw_body: &'a [u8],
+    pub signature: &'a str,
+}
+
 pub struct VerifyReq<'a> {
     pub phone_id: &'a str,
     pub method: &'a str,
@@ -134,6 +145,69 @@ impl PairingManager {
     pub fn derive_secret(&self, code: &str, pairing_id: &str, phone_id: &str) -> String {
         let msg = format!("{code}|{pairing_id}|{}|{phone_id}", self.frame_id);
         sha512_hex(msg.as_bytes())
+    }
+
+    pub fn derive_secret_v1(&self, code: &str, pairing_id: &str, phone_id: &str) -> String {
+        let ikm = format!("{code}|{pairing_id}|{}|{phone_id}", self.frame_id);
+        let salt = sha512_hex(format!("{}{phone_id}", self.frame_id).as_bytes());
+        let prk = hmac_sha512_hex(&ikm, &salt);
+        hmac_sha512_hex("freemeo-pair-v1", &prk)
+    }
+
+    pub fn complete_pairing_v1(&self, req: &CompletePairingV1Req<'_>) -> Result<bool> {
+        let now_ms = Utc::now().timestamp_millis();
+        let now_s = now_ms / 1000;
+        if (now_s - req.timestamp_s).abs() > TIMESTAMP_WINDOW_S {
+            return Ok(false);
+        }
+        let session = match self.active_pairing() {
+            Some(s) if s.pairing_id == req.pairing_id => s,
+            _ => return Ok(false),
+        };
+        let secret = self.derive_secret_v1(&session.code, req.pairing_id, req.phone_id);
+        let body_hash = sha512_hex(req.raw_body);
+        let canonical = format!(
+            "POST\n/api/pair/complete\n{body_hash}\n{}\n{}\npair_complete",
+            req.timestamp_s, req.nonce
+        );
+        if !verify_hmac(&canonical, &secret, req.signature) {
+            return Ok(false);
+        }
+        let secret_hash = sha512_hex(secret.as_bytes());
+        let dev = PairedDevice {
+            phone_id: req.phone_id.to_string(),
+            phone_name: req.phone_name.to_string(),
+            secret_hash,
+            app_cert_hash: req.app_cert_hash.to_string(),
+            paired_at: now_ms,
+            last_seen: now_ms,
+            permissions: vec!["upload".into(), "control".into()],
+            revoked: false,
+        };
+        {
+            let mut g = self
+                .inner
+                .write()
+                .map_err(|_| CoreError::Crypto("pairing lock poisoned".into()))?;
+            g.active = None;
+            g.devices.retain(|d| d.phone_id != req.phone_id);
+            if g.devices.len() >= MAX_PAIRED_DEVICES {
+                g.devices.remove(0);
+            }
+            g.devices.push(dev);
+        }
+        self.persist()?;
+        Ok(true)
+    }
+
+    pub fn is_phone_paired(&self, phone_id: &str) -> bool {
+        if phone_id.is_empty() {
+            return false;
+        }
+        self.inner
+            .read()
+            .map(|g| g.devices.iter().any(|d| d.phone_id == phone_id && !d.revoked))
+            .unwrap_or(false)
     }
 
     pub fn complete_pairing(&self, req: &CompletePairingReq<'_>) -> Result<bool> {
@@ -343,6 +417,42 @@ mod tests {
         assert!(mgr.verify_request(&vreq));
         // Replay rejected
         assert!(!mgr.verify_request(&vreq));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pairing_v1_kotlin_client_compat() {
+        let dir = std::env::temp_dir().join(format!("freemeo_pair_v1_{}", rand::random::<u64>()));
+        let mgr = PairingManager::open(&dir, "test-v1-seed").unwrap();
+        let sess = mgr.start_pairing();
+        let ts = Utc::now().timestamp();
+        let phone = "phone-v1";
+        let raw_body = br#"{"pairing_id":"x","phone_id":"phone-v1"}"#;
+        let secret = mgr.derive_secret_v1(&sess.code, &sess.pairing_id, phone);
+        assert_eq!(secret.len(), 128);
+        assert!(!mgr.is_phone_paired(phone));
+
+        let canonical = format!(
+            "POST\n/api/pair/complete\n{}\n{ts}\nn-v1\npair_complete",
+            sha512_hex(raw_body)
+        );
+        let sig = hmac_sha512_hex(&canonical, &secret);
+        assert!(mgr
+            .complete_pairing_v1(&CompletePairingV1Req {
+                pairing_id: &sess.pairing_id,
+                phone_id: phone,
+                phone_name: "Pixel 9",
+                app_cert_hash: "cert-abc",
+                timestamp_s: ts,
+                nonce: "n-v1",
+                raw_body,
+                signature: &sig,
+            })
+            .unwrap());
+        assert!(mgr.is_phone_paired(phone));
+        assert!(mgr.revoke(phone).unwrap());
+        assert!(!mgr.is_phone_paired(phone));
 
         let _ = fs::remove_dir_all(&dir);
     }

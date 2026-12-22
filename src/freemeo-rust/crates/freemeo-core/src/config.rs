@@ -254,6 +254,7 @@ pub fn default_settings() -> BTreeMap<String, String> {
     m.insert("lat".into(), "39.7033".into());
     m.insert("lon".into(), "-80.0682".into());
     m.insert("location_mode".into(), "auto".into());
+    m.insert("location_detected".into(), "false".into());
     m.insert("music_enabled".into(), "true".into());
     m.insert("photos_enabled".into(), "true".into());
     m.insert("night_mode".into(), "false".into());

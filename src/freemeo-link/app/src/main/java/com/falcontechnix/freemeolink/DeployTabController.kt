@@ -6,6 +6,7 @@ import android.net.Uri
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -17,8 +18,8 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.progressindicator.LinearProgressIndicator
 
 /**
- * Deploy tab: jailbreak suite for managing Frameo frames.
- * APK install, boot animation, WiFi ADB, Frameo sandbox, shell console, jailbreak guide.
+ * Deploy tab: one-tap WiFi ADB Frameo-to-FreeMeo converter, QR/Link Share Kit,
+ * APK install, boot animation, WiFi ADB, Frameo sandbox, shell console, and guide.
  */
 class DeployTabController(
     private val activity: MainActivity,
@@ -26,6 +27,8 @@ class DeployTabController(
     private val setStatus: (String, Int) -> Unit, // text, color
     private val pickApkLauncher: ActivityResultLauncher<Array<String>>,
     private val pickBootAnimLauncher: ActivityResultLauncher<Array<String>>,
+    private val onFrameConverted: (ConversionResult) -> Unit = {},
+    private val onShareFrame: (FrameProfile) -> Unit = {},
 ) {
     companion object {
         private const val COLOR_GOLD = 0xFFE8C14E.toInt()
@@ -60,21 +63,45 @@ class DeployTabController(
     private var pendingBootAnimUri: Uri? = null
     private var bootAnimFilenameText: TextView? = null
 
+    // Frameo WiFi ADB Converter state
+    private var discoveredAdbDevices: List<DiscoveredAdbDevice> = emptyList()
+    private var adbListContainer: LinearLayout? = null
+    private var adbScanStatusText: TextView? = null
+    private var adbManualIpInput: EditText? = null
+    private var convertProgressCard: MaterialCardView? = null
+    private var convertProgressBar: LinearProgressIndicator? = null
+    private var convertStepText: TextView? = null
+    private var convertLogText: TextView? = null
+    private var payloadSource: ApkPayloadSource = ApkPayloadSource.BUNDLED
+    private var blankCleanCheck: CheckBox? = null
+    private var setLauncherCheck: CheckBox? = null
+    @Volatile private var adbScanning = false
+    @Volatile private var converting = false
+
     fun bind(container: LinearLayout) {
         this.container = container
+        if (!FrameoConverter.hasBundledPayload(activity)) {
+            payloadSource = ApkPayloadSource.GITHUB_LATEST
+        }
         refresh()
     }
 
     fun refresh() {
         container.removeAllViews()
+        // Converter is ALWAYS available at the top, even with zero saved frames.
+        buildFrameoConverterSection()
+        container.addView(spacer(12))
+
         val frame = getActiveFrame()
         if (frame == null) {
-            container.addView(emptyState("Select a frame in the Frames tab to access deployment tools."))
+            container.addView(emptyState("Scan above to convert a Frameo frame, or select a saved frame in the Frames tab."))
+            container.addView(spacer(10))
+            buildJailbreakGuide()
             return
         }
 
         // Probe frame in background
-        container.addView(sectionHeader("FRAME STATUS"))
+        container.addView(sectionHeader("ACTIVE FRAME"))
         val statusText = mutableText("Checking ${frame.name}...")
         container.addView(statusText)
 
@@ -101,8 +128,344 @@ class DeployTabController(
         }.start()
     }
 
+    private fun buildFrameoConverterSection() {
+        val card = card()
+        val content = cardContent()
+        card.addView(content)
+
+        content.addView(sectionHeader("CONVERT FRAMEO FRAME (WIFI ADB)"))
+        content.addView(
+            mutableText(
+                "Find beta/ADB-enabled Frameo frames on WiFi (port 5555), flash a clean " +
+                    "FreeMeo: OnThe8s build, auto-play & convert their existing Frameo photos to WebP, " +
+                    "and share a QR + GitHub link kit.",
+            ),
+        )
+
+        val scanRow = buttonRow()
+        scanRow.addView(goldButton("Scan WiFi for ADB Frames") { scanAdbFrames() })
+        content.addView(scanRow)
+
+        val manualRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        adbManualIpInput = EditText(activity).apply {
+            hint = "Frame IP (optional, e.g. 192.168.1.42)"
+            setHintTextColor(COLOR_MUTED)
+            setTextColor(COLOR_TEXT)
+            textSize = 13f
+            setBackgroundColor(COLOR_INPUT_BG)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setSingleLine()
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.5f).apply {
+                marginEnd = dp(6)
+            }
+        }
+        manualRow.addView(adbManualIpInput)
+        manualRow.addView(outlinedButton("Probe IP") { probeManualAdbIp() })
+        content.addView(manualRow)
+
+        // Payload selector row
+        val hasBundled = FrameoConverter.hasBundledPayload(activity)
+        val bundledSizeMb = if (hasBundled) FrameoConverter.bundledPayloadSizeBytes(activity) / 1024 / 1024 else 0L
+        val payloadLabel = mutableText(describePayloadSource(hasBundled, bundledSizeMb))
+        payloadLabel.setTextColor(COLOR_LABEL)
+        content.addView(payloadLabel)
+
+        val srcRow = buttonRow()
+        if (hasBundled) {
+            srcRow.addView(outlinedButton("Bundled") {
+                payloadSource = ApkPayloadSource.BUNDLED
+                payloadLabel.text = describePayloadSource(true, bundledSizeMb)
+            })
+        }
+        srcRow.addView(outlinedButton("GitHub Latest") {
+            payloadSource = ApkPayloadSource.GITHUB_LATEST
+            payloadLabel.text = describePayloadSource(hasBundled, bundledSizeMb)
+        })
+        srcRow.addView(outlinedButton("Pick APK") {
+            payloadSource = ApkPayloadSource.CUSTOM_URI
+            pickApkLauncher.launch(arrayOf("application/vnd.android.package-archive"))
+            payloadLabel.text = describePayloadSource(hasBundled, bundledSizeMb)
+        })
+        content.addView(srcRow)
+
+        blankCleanCheck = CheckBox(activity).apply {
+            text = "Blank clean setup (no personal keys/pairings; auto-detects city)"
+            isChecked = true
+            setTextColor(COLOR_TEXT)
+            textSize = 12f
+        }
+        setLauncherCheck = CheckBox(activity).apply {
+            text = "Make FreeMeo default launcher (keeps Frameo photos intact)"
+            isChecked = true
+            setTextColor(COLOR_TEXT)
+            textSize = 12f
+        }
+        content.addView(blankCleanCheck)
+        content.addView(setLauncherCheck)
+
+        adbScanStatusText = mutableText("Ready to scan your WiFi subnet.").also { content.addView(it) }
+        adbListContainer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        content.addView(adbListContainer)
+        renderDiscoveredAdbDevices()
+
+        // Conversion progress card (hidden until active)
+        convertProgressCard = MaterialCardView(activity).apply {
+            radius = dp(12).toFloat()
+            strokeWidth = dp(1)
+            strokeColor = COLOR_GOLD
+            setCardBackgroundColor(COLOR_INPUT_BG)
+            cardElevation = 0f
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+        val progInner = cardContent()
+        convertStepText = TextView(activity).apply {
+            setTextColor(COLOR_GOLD)
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        convertProgressBar = LinearProgressIndicator(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(6); bottomMargin = dp(6) }
+            max = 100
+            setIndicatorColor(COLOR_GOLD)
+            trackColor = COLOR_CARD_BORDER
+        }
+        convertLogText = TextView(activity).apply {
+            setTextColor(COLOR_LABEL)
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }
+        progInner.addView(convertStepText)
+        progInner.addView(convertProgressBar)
+        progInner.addView(convertLogText)
+        convertProgressCard?.addView(progInner)
+        content.addView(convertProgressCard)
+
+        container.addView(card)
+    }
+
+    private fun describePayloadSource(hasBundled: Boolean, bundledSizeMb: Long): String {
+        return when (payloadSource) {
+            ApkPayloadSource.BUNDLED ->
+                if (hasBundled) "Payload: Bundled clean FreeMeo-OnThe8s APK (${bundledSizeMb}MB, works offline)"
+                else "Payload: No bundled APK found - switch to GitHub Latest or Pick APK"
+            ApkPayloadSource.GITHUB_LATEST ->
+                "Payload: Download latest release APK from github.com/sworrl/frameo-mod"
+            ApkPayloadSource.CUSTOM_URI -> {
+                val uri = pendingApkUri
+                if (uri != null) "Payload: Custom APK (${resolveFilename(uri) ?: "selected"})"
+                else "Payload: Custom APK (tap Pick APK to choose)"
+            }
+        }
+    }
+
+    private fun scanAdbFrames() {
+        if (adbScanning || converting) return
+        adbScanning = true
+        adbScanStatusText?.text = "Scanning WiFi subnet for ADB frames (port 5555)..."
+        adbScanStatusText?.setTextColor(COLOR_GOLD)
+
+        val extra = adbManualIpInput?.text?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let { listOf(it) } ?: emptyList()
+        Thread {
+            val found = FrameoAdbScanner.scanSubnet(activity, extraHosts = extra) { done, total ->
+                activity.runOnUiThread {
+                    adbScanStatusText?.text = "Scanning WiFi... $done / $total"
+                }
+            }
+            activity.runOnUiThread {
+                adbScanning = false
+                discoveredAdbDevices = found
+                adbScanStatusText?.text = if (found.isEmpty()) {
+                    "No ADB-enabled frames found on port 5555. Confirm Frameo beta/ADB mode is enabled on the frame."
+                } else {
+                    "Found ${found.size} ADB device(s) on WiFi."
+                }
+                adbScanStatusText?.setTextColor(if (found.isEmpty()) COLOR_MUTED else COLOR_GREEN)
+                renderDiscoveredAdbDevices()
+            }
+        }.start()
+    }
+
+    private fun probeManualAdbIp() {
+        if (adbScanning || converting) return
+        val raw = adbManualIpInput?.text?.toString()?.trim().orEmpty()
+        val host = raw.removePrefix("http://").removePrefix("https://").substringBefore(":").trim()
+        if (host.isBlank()) {
+            adbScanStatusText?.text = "Enter a frame IP first."
+            adbScanStatusText?.setTextColor(COLOR_RED)
+            return
+        }
+        adbScanning = true
+        adbScanStatusText?.text = "Probing $host:5555..."
+        adbScanStatusText?.setTextColor(COLOR_GOLD)
+        Thread {
+            val dev = FrameoAdbScanner.probeHost(activity, host, 5555)
+            activity.runOnUiThread {
+                adbScanning = false
+                discoveredAdbDevices = (listOf(dev) + discoveredAdbDevices.filterNot { it.host == dev.host })
+                adbScanStatusText?.text = "Probed $host (${dev.model})."
+                adbScanStatusText?.setTextColor(COLOR_GREEN)
+                renderDiscoveredAdbDevices()
+            }
+        }.start()
+    }
+
+    private fun renderDiscoveredAdbDevices() {
+        val list = adbListContainer ?: return
+        list.removeAllViews()
+        for (dev in discoveredAdbDevices) {
+            val itemCard = MaterialCardView(activity).apply {
+                radius = dp(12).toFloat()
+                strokeWidth = dp(1)
+                strokeColor = if (dev.alreadyFreemeo) COLOR_GREEN else COLOR_CARD_BORDER
+                setCardBackgroundColor(COLOR_INPUT_BG)
+                cardElevation = 0f
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(6) }
+            }
+            val inner = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            val title = TextView(activity).apply {
+                text = buildString {
+                    append(dev.model)
+                    if (dev.alreadyFreemeo) append(" · FreeMeo")
+                    else if (dev.isFrameo) append(" · Frameo")
+                }
+                setTextColor(if (dev.alreadyFreemeo) COLOR_GREEN else COLOR_TEXT)
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+            }
+            val meta = TextView(activity).apply {
+                text = buildString {
+                    append("${dev.host}:${dev.port}")
+                    if (dev.androidVersion.isNotBlank()) append(" · Android ${dev.androidVersion}")
+                    if (dev.existingFrameoPhotos > 0) append(" · ${dev.existingFrameoPhotos} Frameo photos")
+                    if (dev.requiresAuthPrompt) append(" · Tap Allow on frame")
+                    dev.freemeoVersion?.let { append(" · v$it") }
+                }
+                setTextColor(COLOR_MUTED)
+                textSize = 11f
+            }
+            inner.addView(title)
+            inner.addView(meta)
+
+            val row = buttonRow()
+            if (dev.alreadyFreemeo) {
+                row.addView(goldButton("Share QR + Links") {
+                    ShareKitDialog.show(activity, dev.host, 8088, dev.model) { msg, color ->
+                        setStatus(msg, color)
+                    }
+                })
+                row.addView(outlinedButton("Re-Flash Clean") {
+                    confirmAndConvert(dev)
+                })
+            } else {
+                row.addView(goldButton("Convert to FreeMeo") {
+                    confirmAndConvert(dev)
+                })
+            }
+            inner.addView(row)
+            itemCard.addView(inner)
+            list.addView(itemCard)
+        }
+    }
+
+    private fun confirmAndConvert(dev: DiscoveredAdbDevice) {
+        if (converting) return
+        val blank = blankCleanCheck?.isChecked != false
+        val setHome = setLauncherCheck?.isChecked != false
+        AlertDialog.Builder(activity)
+            .setTitle("Convert ${dev.host}?")
+            .setMessage(
+                buildString {
+                    append("This will install FreeMeo: OnThe8s via standard WiFi ADB on ${dev.host}:${dev.port}.\n\n")
+                    if (blank) append("- Blank setup (no personal API keys or pairings)\n")
+                    if (setHome) append("- Sets FreeMeo as default home launcher\n")
+                    append("- Keeps existing Frameo photos safe and auto-plays them while converting to WebP\n")
+                    append("\nIf the frame shows an Allow Debugging prompt, tap Allow.")
+                },
+            )
+            .setPositiveButton("Convert Now") { _, _ ->
+                runConversion(dev, blank, setHome)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun runConversion(dev: DiscoveredAdbDevice, blankClean: Boolean, setHome: Boolean) {
+        if (converting) return
+        converting = true
+        convertProgressCard?.visibility = View.VISIBLE
+        convertProgressBar?.progress = 2
+        convertStepText?.text = "Starting conversion on ${dev.host}..."
+        convertStepText?.setTextColor(COLOR_GOLD)
+        convertLogText?.text = ""
+
+        val src = payloadSource
+        val customUri = pendingApkUri
+
+        Thread {
+            val result = FrameoConverter.convertFrame(
+                context = activity,
+                host = dev.host,
+                adbPort = dev.port,
+                payloadSource = src,
+                customApkUri = customUri,
+                blankCleanSetup = blankClean,
+                setDefaultLauncher = setHome,
+            ) { pct, step, detail ->
+                activity.runOnUiThread {
+                    convertProgressBar?.progress = pct
+                    convertStepText?.text = "$step ($pct%)"
+                    convertLogText?.append("[$pct%] $step: $detail\n")
+                }
+            }
+            activity.runOnUiThread {
+                converting = false
+                if (result.success) {
+                    convertProgressBar?.progress = 100
+                    convertStepText?.text = "Converted! ${result.photoCount} photo(s) ready."
+                    convertStepText?.setTextColor(COLOR_GREEN)
+                    setStatus("Converted ${result.host} to FreeMeo: OnThe8s.", COLOR_GREEN)
+                    onFrameConverted(result)
+                    ShareKitDialog.show(
+                        activity = activity,
+                        host = result.host,
+                        port = result.port,
+                        frameName = result.frameName,
+                        initialLink = result.pairLink,
+                        onStatus = setStatus,
+                    )
+                } else {
+                    convertStepText?.text = "Conversion failed: ${result.error}"
+                    convertStepText?.setTextColor(COLOR_RED)
+                    setStatus("Convert failed: ${result.error}", COLOR_RED)
+                }
+            }
+        }.start()
+    }
+
     private fun buildDeploySections(frame: FrameProfile) {
         container.addView(spacer(12))
+        buildShareKitSection(frame)
+        container.addView(spacer(10))
         buildApkInstallSection(frame)
         container.addView(spacer(10))
         buildBootAnimSection(frame)
@@ -114,6 +477,18 @@ class DeployTabController(
         buildShellConsole(frame)
         container.addView(spacer(10))
         buildJailbreakGuide()
+    }
+
+    private fun buildShareKitSection(frame: FrameProfile) {
+        val card = card()
+        val content = cardContent()
+        card.addView(content)
+        content.addView(sectionHeader("SHARE FRAME SETUP"))
+        content.addView(mutableText("Send a QR code + GitHub download link + pairing code to family/friends for ${frame.name}."))
+        val btnRow = buttonRow()
+        btnRow.addView(goldButton("Share QR + Links") { onShareFrame(frame) })
+        content.addView(btnRow)
+        container.addView(card)
     }
 
     // ── APK Install ────────────────────────────────────────────────

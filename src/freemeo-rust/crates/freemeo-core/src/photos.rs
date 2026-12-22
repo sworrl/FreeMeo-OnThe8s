@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
@@ -6,6 +7,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::config::atomic_write;
 use crate::{CoreError, Result};
 
 const ALLOWED_EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp"];
@@ -13,6 +15,13 @@ pub const MAX_PHOTOS: usize = 2000;
 pub const MAX_PHOTO_BYTES: usize = 20 * 1024 * 1024;
 const MIN_PHOTO_BYTES: u64 = 256;
 const MAX_RECEIPTS: usize = 4096;
+const FRAMEO_FALLBACK_DIRS: &[&str] = &[
+    "/sdcard/frameo_files/media",
+    "/storage/emulated/0/frameo_files/media",
+    "/sdcard/Pictures/Frameo",
+    "/sdcard/Frameo",
+    "/sdcard/DCIM/Frameo",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
@@ -44,7 +53,9 @@ struct PhotoInner {
     current_screen: String,
     index: usize,
     entries: Vec<PhotoEntry>,
-    receipts: std::collections::HashSet<String>,
+    external_paths: HashMap<String, PathBuf>,
+    external_sources: HashMap<String, String>,
+    receipts: HashSet<String>,
     mode_entered_at: Instant,
     last_photo_advance: Instant,
 }
@@ -52,7 +63,36 @@ struct PhotoInner {
 pub struct PhotoManager {
     photos_dir: PathBuf,
     cache_dir: PathBuf,
+    fallback_dirs: Vec<PathBuf>,
+    migrated_manifest: PathBuf,
     inner: RwLock<PhotoInner>,
+}
+
+pub fn frameo_safe_stem(src_file_name: &str) -> String {
+    let stem = Path::new(src_file_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("photo");
+    let cleaned: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(96)
+        .collect();
+    if cleaned.is_empty() {
+        "fr_photo".to_string()
+    } else {
+        format!("fr_{cleaned}")
+    }
+}
+
+pub fn frameo_migrated_name(src_file_name: &str) -> String {
+    format!("{}.webp", frameo_safe_stem(src_file_name))
 }
 
 impl PhotoManager {
@@ -68,11 +108,28 @@ impl PhotoManager {
     ) -> Result<Self> {
         let photos_dir = photos_dir.as_ref().to_path_buf();
         let cache_dir = cache_dir.as_ref().to_path_buf();
+        let fallback_dirs = default_frameo_fallback_dirs(&photos_dir);
+        Self::open_with_sources(photos_dir, cache_dir, fallback_dirs)
+    }
+
+    pub fn open_with_sources(
+        photos_dir: impl AsRef<Path>,
+        cache_dir: impl AsRef<Path>,
+        fallback_dirs: Vec<PathBuf>,
+    ) -> Result<Self> {
+        let photos_dir = photos_dir.as_ref().to_path_buf();
+        let cache_dir = cache_dir.as_ref().to_path_buf();
+        let migrated_manifest = cache_dir
+            .parent()
+            .unwrap_or(&cache_dir)
+            .join("frameo_migrated.json");
         let _ = fs::create_dir_all(&photos_dir);
         let _ = fs::create_dir_all(&cache_dir);
         let mgr = Self {
             photos_dir,
             cache_dir,
+            fallback_dirs,
+            migrated_manifest,
             inner: RwLock::new(PhotoInner {
                 mode: DisplayMode::Photo,
                 running: true,
@@ -80,7 +137,9 @@ impl PhotoManager {
                 current_screen: "Photo Mode".into(),
                 index: 0,
                 entries: Vec::new(),
-                receipts: std::collections::HashSet::new(),
+                external_paths: HashMap::new(),
+                external_sources: HashMap::new(),
+                receipts: HashSet::new(),
                 mode_entered_at: Instant::now(),
                 last_photo_advance: Instant::now(),
             }),
@@ -91,6 +150,10 @@ impl PhotoManager {
 
     pub fn rescan(&self) -> Result<usize> {
         let mut entries = Vec::new();
+        let mut present_stems = HashSet::new();
+        let mut external_paths = HashMap::new();
+        let mut external_sources = HashMap::new();
+
         if self.photos_dir.is_dir() {
             for entry in fs::read_dir(&self.photos_dir)?.take(MAX_PHOTOS) {
                 let entry = entry?;
@@ -117,6 +180,9 @@ impl PhotoManager {
                     .map(|d| d.as_millis() as i64)
                     .unwrap_or(0);
                 if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                        present_stems.insert(stem.to_ascii_lowercase());
+                    }
                     entries.push(PhotoEntry {
                         name: name.to_string(),
                         size_bytes: meta.len(),
@@ -125,15 +191,151 @@ impl PhotoManager {
                 }
             }
         }
+
+        let migrated_skip = self.load_migrated_skip_set();
+        let mut seen_dirs = HashSet::new();
+        if let Ok(canon) = fs::canonicalize(&self.photos_dir) {
+            seen_dirs.insert(canon);
+        }
+        let mut seen_virtual_stems = HashSet::new();
+
+        for dir in &self.fallback_dirs {
+            if entries.len() >= MAX_PHOTOS {
+                break;
+            }
+            if !dir.is_dir() {
+                continue;
+            }
+            let canon = match fs::canonicalize(dir) {
+                Ok(c) => c,
+                Err(_) => dir.clone(),
+            };
+            if !seen_dirs.insert(canon) {
+                continue;
+            }
+            let Ok(read_dir) = fs::read_dir(dir) else {
+                continue;
+            };
+            let remaining = MAX_PHOTOS.saturating_sub(entries.len());
+            for entry in read_dir.take(remaining) {
+                let Ok(entry) = entry else {
+                    continue;
+                };
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if !ALLOWED_EXTS.contains(&ext.as_str()) {
+                    continue;
+                }
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if meta.len() < MIN_PHOTO_BYTES {
+                    continue;
+                }
+                let Some(src_name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if migrated_skip.contains(src_name) {
+                    continue;
+                }
+                let safe_stem = frameo_safe_stem(src_name);
+                let stem_key = safe_stem.to_ascii_lowercase();
+                if present_stems.contains(&stem_key) || !seen_virtual_stems.insert(stem_key) {
+                    continue;
+                }
+                let virtual_name = format!("{safe_stem}.{ext}");
+                let modified_ms = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                external_sources.insert(virtual_name.clone(), src_name.to_string());
+                external_paths.insert(virtual_name.clone(), path);
+                entries.push(PhotoEntry {
+                    name: virtual_name,
+                    size_bytes: meta.len(),
+                    modified_ms,
+                });
+            }
+        }
+
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         let count = entries.len();
         if let Ok(mut inner) = self.inner.write() {
+            let prev_name = inner.entries.get(inner.index).map(|e| e.name.clone());
             inner.entries = entries;
-            if inner.index >= count && count > 0 {
+            inner.external_paths = external_paths;
+            inner.external_sources = external_sources;
+            if count == 0 {
+                inner.index = 0;
+            } else if let Some(prev) = prev_name {
+                if let Some(pos) = inner.entries.iter().position(|e| e.name == prev) {
+                    inner.index = pos;
+                } else {
+                    let prev_stem = Path::new(&prev)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.to_ascii_lowercase());
+                    if let Some(ps) = prev_stem {
+                        if let Some(pos) = inner.entries.iter().position(|e| {
+                            Path::new(&e.name)
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .map(|s| s.eq_ignore_ascii_case(&ps))
+                                .unwrap_or(false)
+                        }) {
+                            inner.index = pos;
+                        } else if inner.index >= count {
+                            inner.index = 0;
+                        }
+                    } else if inner.index >= count {
+                        inner.index = 0;
+                    }
+                }
+            } else if inner.index >= count {
                 inner.index = 0;
             }
         }
         Ok(count)
+    }
+
+    fn load_migrated_skip_set(&self) -> HashSet<String> {
+        let Ok(raw) = fs::read_to_string(&self.migrated_manifest) else {
+            return HashSet::new();
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return HashSet::new();
+        };
+        let mut set = HashSet::new();
+        if let Some(arr) = val.as_array() {
+            for item in arr.iter().take(MAX_PHOTOS * 2) {
+                if let Some(s) = item.as_str() {
+                    set.insert(s.to_string());
+                }
+            }
+        } else if let Some(obj) = val.as_object() {
+            for k in obj.keys().take(MAX_PHOTOS * 2) {
+                set.insert(k.clone());
+            }
+        }
+        set
+    }
+
+    fn record_migrated_skip(&self, src_file_name: &str) -> Result<()> {
+        let mut set = self.load_migrated_skip_set();
+        set.insert(src_file_name.to_string());
+        let mut items: Vec<String> = set.into_iter().collect();
+        items.sort();
+        let bytes = serde_json::to_vec(&items)?;
+        atomic_write(&self.migrated_manifest, &bytes)
     }
 
     pub fn mode(&self) -> DisplayMode {
@@ -286,10 +488,17 @@ impl PhotoManager {
             return Err(CoreError::InvalidInput("invalid photo filename".into()));
         }
         let path = self.photos_dir.join(name);
-        if !path.is_file() {
-            return Err(CoreError::NotFound(format!("photo {name}")));
+        if path.is_file() {
+            return Ok(path);
         }
-        Ok(path)
+        if let Ok(inner) = self.inner.read() {
+            if let Some(ext_path) = inner.external_paths.get(name) {
+                if ext_path.is_file() {
+                    return Ok(ext_path.clone());
+                }
+            }
+        }
+        Err(CoreError::NotFound(format!("photo {name}")))
     }
 
     pub fn save_upload(&self, filename: &str, bytes: &[u8]) -> Result<(String, bool)> {
@@ -329,11 +538,46 @@ impl PhotoManager {
     }
 
     pub fn delete(&self, name: &str) -> Result<()> {
-        let path = self.resolve_file(name)?;
-        fs::remove_file(path)?;
-        self.rescan()?;
-        Ok(())
+        if name.contains("..") || name.contains('/') || name.contains('\\') {
+            return Err(CoreError::InvalidInput("invalid photo filename".into()));
+        }
+        let local_path = self.photos_dir.join(name);
+        if local_path.is_file() {
+            fs::remove_file(local_path)?;
+            self.rescan()?;
+            return Ok(());
+        }
+        let ext_src = self
+            .inner
+            .read()
+            .ok()
+            .and_then(|g| g.external_sources.get(name).cloned());
+        if let Some(src_name) = ext_src {
+            // Never delete stock Frameo originals; record in manifest so it stays hidden.
+            self.record_migrated_skip(&src_name)?;
+            self.rescan()?;
+            return Ok(());
+        }
+        Err(CoreError::NotFound(format!("photo {name}")))
     }
+}
+
+#[cfg(any(target_os = "android", target_os = "linux"))]
+fn default_frameo_fallback_dirs(photos_dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for raw in FRAMEO_FALLBACK_DIRS {
+        let p = PathBuf::from(raw);
+        if p != photos_dir {
+            out.push(p);
+        }
+    }
+    out
+}
+
+#[cfg(not(any(target_os = "android", target_os = "linux")))]
+fn default_frameo_fallback_dirs(_photos_dir: &Path) -> Vec<PathBuf> {
+    let _ = FRAMEO_FALLBACK_DIRS;
+    Vec::new()
 }
 
 fn photo_mime_from_name(name: &str) -> &'static str {
@@ -411,6 +655,48 @@ mod tests {
         let (p_hit, mime_hit) = mgr.resolve_cached_variant("b.jpg", "display").unwrap();
         assert_eq!(p_hit, cached_path);
         assert_eq!(mime_hit, "image/webp");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn frameo_fallback_autoplay_and_dedupe_on_webp_migration() {
+        let base = std::env::temp_dir().join(format!("freemeo_fallback_{}", std::process::id()));
+        let photos = base.join("photos");
+        let cache = base.join("data").join("photo_cache");
+        let frameo = base.join("frameo_media");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&photos).unwrap();
+        fs::create_dir_all(&frameo).unwrap();
+
+        let jpg_data = vec![b'j'; 900];
+        let webp_data = vec![b'w'; 400];
+        fs::write(frameo.join("IMG_1234.jpg"), &jpg_data).unwrap();
+        fs::write(frameo.join("vacation photo!.png"), &jpg_data).unwrap();
+
+        let mgr = PhotoManager::open_with_sources(&photos, &cache, vec![frameo.clone()]).unwrap();
+        assert_eq!(mgr.count(), 2);
+        assert_eq!(mgr.current_photo().as_deref(), Some("fr_IMG_1234.jpg"));
+        let (p, mime) = mgr.resolve_cached_variant("fr_IMG_1234.jpg", "display").unwrap();
+        assert_eq!(p, frameo.join("IMG_1234.jpg"));
+        assert_eq!(mime, "image/jpeg");
+
+        // Simulate background migrator finishing WebP conversion for IMG_1234.jpg.
+        let migrated_name = frameo_migrated_name("IMG_1234.jpg");
+        assert_eq!(migrated_name, "fr_IMG_1234.webp");
+        fs::write(photos.join(&migrated_name), &webp_data).unwrap();
+        mgr.rescan().unwrap();
+
+        assert_eq!(mgr.count(), 2);
+        assert_eq!(mgr.current_photo().as_deref(), Some("fr_IMG_1234.webp"));
+        let (p2, mime2) = mgr.resolve_cached_variant("fr_IMG_1234.webp", "display").unwrap();
+        assert_eq!(p2, photos.join("fr_IMG_1234.webp"));
+        assert_eq!(mime2, "image/webp");
+
+        // Deleting unmigrated fallback hides it without removing Frameo's original.
+        mgr.delete("fr_vacation_photo_.png").unwrap();
+        assert_eq!(mgr.count(), 1);
+        assert!(frameo.join("vacation photo!.png").is_file());
 
         let _ = fs::remove_dir_all(&base);
     }

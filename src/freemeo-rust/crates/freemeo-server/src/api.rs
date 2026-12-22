@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -140,6 +140,7 @@ pub fn shared_routes(state: Arc<AppState>) -> Router {
         .route("/voice/*file", get(handle_voice_file))
         .route("/api/photos/status", get(handle_photos_status))
         .route("/api/photos/list", get(handle_photos_list))
+        .route("/api/photos/rescan", post(handle_photos_rescan))
         .route("/api/photos/next", post(handle_photos_next))
         .route("/api/photos/enable", post(handle_photos_enable))
         .route("/api/photos/disable", post(handle_photos_disable))
@@ -227,6 +228,11 @@ async fn handle_status(State(s): State<Arc<AppState>>) -> Json<Value> {
         "locationSource": s.settings.get_or("location_mode", "auto"),
         "photosEnabled": s.settings.is_truthy("photos_enabled"),
         "musicEnabled": s.settings.is_truthy("music_enabled"),
+        "deviceId": s.pairing.frame_id(),
+        "frameId": s.pairing.frame_id(),
+        "frameName": s.settings.get_or("frame_name", "FreeMeo OnThe8s"),
+        "photoCount": s.photos.count(),
+        "engine": "rust",
         "deviceUptimeSec": s.app_uptime_sec(),
         "appUptimeSec": s.app_uptime_sec(),
         "platform": std::env::consts::OS,
@@ -570,8 +576,11 @@ async fn handle_location_set(
 ) -> Json<Value> {
     let _ = s.settings.set("lat", &body.lat.to_string());
     let _ = s.settings.set("lon", &body.lon.to_string());
+    let _ = s.settings.set("location_detected", "true");
     if let Some(m) = body.mode {
         let _ = s.settings.set("location_mode", &m);
+    } else {
+        let _ = s.settings.set("location_mode", "manual");
     }
     let w = s.weather.refresh_if_needed(&s.http, body.lat, body.lon, true).await;
     Json(json!({ "status": "ok", "lat": body.lat, "lon": body.lon, "city": w.city, "state": w.state }))
@@ -803,6 +812,17 @@ async fn handle_photos_list(State(s): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({ "photos": list, "count": list.len() }))
 }
 
+async fn handle_photos_rescan(State(s): State<Arc<AppState>>) -> Response {
+    match s.photos.rescan() {
+        Ok(count) => Json(json!({ "status": "ok", "count": count })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "status": "error", "message": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
 async fn handle_photos_next(State(s): State<Arc<AppState>>) -> Json<Value> {
     let next = s.photos.next_photo();
     Json(json!({ "status": "ok", "current": next }))
@@ -875,12 +895,37 @@ async fn handle_photos_file(
     }
 }
 
+#[derive(Deserialize, Default)]
+struct DeletePhotoQuery {
+    name: Option<String>,
+    filename: Option<String>,
+}
+
 async fn handle_photos_delete(
     State(s): State<Arc<AppState>>,
-    Query(q): Query<NameQuery>,
+    Query(q): Query<DeletePhotoQuery>,
+    body: Bytes,
 ) -> Response {
-    match s.photos.delete(&q.name) {
-        Ok(()) => Json(json!({ "status": "ok", "deleted": q.name })).into_response(),
+    let target = q.name.or(q.filename).or_else(|| {
+        if body.is_empty() {
+            return None;
+        }
+        serde_json::from_slice::<Value>(&body).ok().and_then(|v| {
+            v.get("filename")
+                .or_else(|| v.get("name"))
+                .and_then(|n| n.as_str())
+                .map(|s| s.to_string())
+        })
+    });
+    let Some(name) = target.filter(|n| !n.is_empty()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"status":"error","message":"missing filename"})),
+        )
+            .into_response();
+    };
+    match s.photos.delete(&name) {
+        Ok(()) => Json(json!({ "status": "ok", "deleted": name })).into_response(),
         Err(e) => (StatusCode::NOT_FOUND, Json(json!({"status":"error","message":e.to_string()}))).into_response(),
     }
 }
@@ -966,60 +1011,178 @@ window.Android = window.Android || {{
     ([(header::CONTENT_TYPE, mime)], bytes).into_response()
 }
 
-async fn handle_pair_start(State(s): State<Arc<AppState>>) -> Json<Value> {
-    let sess = s.pairing.start_pairing();
-    Json(json!({
-        "status": "ok",
-        "frameId": s.pairing.frame_id(),
-        "pairingId": sess.pairing_id,
-        "code": sess.code,
-        "expiresAtMs": sess.expires_at_ms,
-    }))
+fn detect_lan_ipv4(headers: &HeaderMap) -> String {
+    if let Some(host_hdr) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
+        let host = host_hdr
+            .trim()
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim();
+        if !host.is_empty()
+            && host != "127.0.0.1"
+            && host != "localhost"
+            && host != "0.0.0.0"
+        {
+            return host.to_string();
+        }
+    }
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                let ip = addr.ip();
+                if !ip.is_loopback() && !ip.is_unspecified() {
+                    return ip.to_string();
+                }
+            }
+        }
+    }
+    "127.0.0.1".to_string()
 }
 
-async fn handle_pair_active(State(s): State<Arc<AppState>>) -> Json<Value> {
+fn build_pair_json(s: &AppState, headers: &HeaderMap, sess: &freemeo_core::pairing::PairingSession) -> Value {
+    let frame_ip = detect_lan_ipv4(headers);
+    let port = s.cfg.api_port;
+    let frame_id = s.pairing.frame_id();
+    let frame_name = s.settings.get_or("frame_name", "FreeMeo OnThe8s");
+    let qr_payload = format!(
+        "freemeo://pair?id={}&code={}&ip={}&port={}&fid={}",
+        sess.pairing_id, sess.code, frame_ip, port, frame_id
+    );
+    json!({
+        "status": "ok",
+        "active": true,
+        "frame_id": frame_id,
+        "frameId": frame_id,
+        "frame_name": frame_name,
+        "frameName": frame_name,
+        "pairing_id": sess.pairing_id,
+        "pairingId": sess.pairing_id,
+        "code": sess.code,
+        "frame_ip": frame_ip,
+        "port": port,
+        "expires_at_ms": sess.expires_at_ms,
+        "expiresAtMs": sess.expires_at_ms,
+        "qr_payload": qr_payload,
+    })
+}
+
+async fn handle_pair_start(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
+    let sess = s.pairing.start_pairing();
+    Json(build_pair_json(&s, &headers, &sess))
+}
+
+async fn handle_pair_active(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
     match s.pairing.active_pairing() {
-        Some(sess) => Json(json!({
-            "active": true,
+        Some(sess) => Json(build_pair_json(&s, &headers, &sess)),
+        None => Json(json!({
+            "status": "none",
+            "active": false,
+            "frame_id": s.pairing.frame_id(),
             "frameId": s.pairing.frame_id(),
-            "pairingId": sess.pairing_id,
-            "expiresAtMs": sess.expires_at_ms,
         })),
-        None => Json(json!({ "active": false, "frameId": s.pairing.frame_id() })),
     }
 }
 
-#[derive(Deserialize)]
-struct PairCompleteBody {
-    #[serde(rename = "pairingId")]
-    pairing_id: String,
-    #[serde(rename = "phoneId")]
-    phone_id: String,
-    #[serde(rename = "phoneName")]
-    phone_name: String,
-    #[serde(rename = "appCertHash", default)]
-    app_cert_hash: String,
-    timestamp: i64,
-    nonce: String,
-    signature: String,
+fn header_str(headers: &HeaderMap, key: &str) -> String {
+    headers
+        .get(key)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
 }
 
 async fn handle_pair_complete(
     State(s): State<Arc<AppState>>,
-    Json(b): Json<PairCompleteBody>,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> Response {
-    match s.pairing.complete_pairing(&freemeo_core::pairing::CompletePairingReq {
-        pairing_id: &b.pairing_id,
-        phone_id: &b.phone_id,
-        phone_name: &b.phone_name,
-        app_cert_hash: &b.app_cert_hash,
-        timestamp_s: b.timestamp,
-        nonce: &b.nonce,
-        signature: &b.signature,
-    }) {
-        Ok(true) => Json(json!({ "status": "ok", "paired": true })).into_response(),
-        Ok(false) => (StatusCode::UNAUTHORIZED, Json(json!({ "status": "error", "message": "pairing verification failed" }))).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "status": "error", "message": e.to_string() }))).into_response(),
+    let Ok(v) = serde_json::from_slice::<Value>(&body) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "status": "error", "error": "invalid JSON", "message": "invalid JSON" })),
+        )
+            .into_response();
+    };
+    let field = |snake: &str, camel: &str| -> String {
+        v.get(snake)
+            .or_else(|| v.get(camel))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let pairing_id = field("pairing_id", "pairingId");
+    let phone_id = field("phone_id", "phoneId");
+    let phone_name = field("phone_name", "phoneName");
+    let body_cert = field("app_cert_hash", "appCertHash");
+
+    let sig_hdr = header_str(&headers, "x-pair-sig");
+    let result = if !sig_hdr.is_empty() {
+        let ts_s = header_str(&headers, "x-pair-timestamp")
+            .parse::<i64>()
+            .unwrap_or(0);
+        let nonce = header_str(&headers, "x-pair-nonce");
+        let cert_hdr = header_str(&headers, "x-pair-appcert");
+        let app_cert = if cert_hdr.is_empty() {
+            body_cert.as_str()
+        } else {
+            cert_hdr.as_str()
+        };
+        let pid_hdr = header_str(&headers, "x-pair-id");
+        let eff_phone_id = if phone_id.is_empty() {
+            pid_hdr.as_str()
+        } else {
+            phone_id.as_str()
+        };
+        s.pairing.complete_pairing_v1(&freemeo_core::pairing::CompletePairingV1Req {
+            pairing_id: &pairing_id,
+            phone_id: eff_phone_id,
+            phone_name: &phone_name,
+            app_cert_hash: app_cert,
+            timestamp_s: ts_s,
+            nonce: &nonce,
+            raw_body: &body,
+            signature: &sig_hdr,
+        })
+    } else {
+        let timestamp_s = v.get("timestamp").and_then(|x| x.as_i64()).unwrap_or(0);
+        let nonce = v.get("nonce").and_then(|x| x.as_str()).unwrap_or("");
+        let signature = v.get("signature").and_then(|x| x.as_str()).unwrap_or("");
+        s.pairing.complete_pairing(&freemeo_core::pairing::CompletePairingReq {
+            pairing_id: &pairing_id,
+            phone_id: &phone_id,
+            phone_name: &phone_name,
+            app_cert_hash: &body_cert,
+            timestamp_s,
+            nonce,
+            signature,
+        })
+    };
+
+    match result {
+        Ok(true) => Json(json!({
+            "status": "ok",
+            "paired": true,
+            "frame_id": s.pairing.frame_id(),
+            "frameId": s.pairing.frame_id(),
+            "frame_name": s.settings.get_or("frame_name", "FreeMeo OnThe8s"),
+            "permissions": ["upload", "control"],
+        }))
+        .into_response(),
+        Ok(false) => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "status": "error",
+                "error": "pairing verification failed",
+                "message": "pairing verification failed",
+            })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "status": "error", "error": e.to_string(), "message": e.to_string() })),
+        )
+            .into_response(),
     }
 }
 
@@ -1030,6 +1193,7 @@ async fn handle_pair_devices(State(s): State<Arc<AppState>>) -> Json<Value> {
 
 #[derive(Deserialize)]
 struct RevokeBody {
+    #[serde(alias = "phone_id")]
     #[serde(rename = "phoneId")]
     phone_id: String,
 }
@@ -1042,8 +1206,13 @@ async fn handle_pair_revoke(
     Json(json!({ "status": "ok", "revoked": revoked }))
 }
 
-async fn handle_pair_verify(State(s): State<Arc<AppState>>) -> Json<Value> {
+async fn handle_pair_verify(State(s): State<Arc<AppState>>, headers: HeaderMap) -> Json<Value> {
+    let phone_id = header_str(&headers, "x-pair-id");
+    let paired = s.pairing.is_phone_paired(&phone_id);
     Json(json!({
+        "status": "ok",
+        "paired": paired,
+        "frame_id": s.pairing.frame_id(),
         "frameId": s.pairing.frame_id(),
         "pairedCount": s.pairing.devices().iter().filter(|d| !d.revoked).count(),
     }))

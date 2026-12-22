@@ -281,6 +281,36 @@ class MainActivity : AppCompatActivity() {
             setStatus = { text, color -> statusText.text = text; statusText.setTextColor(color) },
             pickApkLauncher = pickApkFile,
             pickBootAnimLauncher = pickBootAnimFile,
+            onFrameConverted = { result ->
+                val existing = frameLibrary.frames.firstOrNull {
+                    (!result.frameId.isNullOrBlank() && it.frameId == result.frameId) ||
+                        (it.host.equals(result.host, ignoreCase = true) && it.port == result.port)
+                }
+                val profile = existing ?: FrameProfile(
+                    name = result.frameName.ifBlank { "Frame ${frameLibrary.frames.size + 1}" },
+                    host = result.host,
+                    port = result.port,
+                ).also { frameLibrary.frames += it }
+                profile.host = result.host
+                profile.port = result.port
+                profile.frameId = result.frameId ?: profile.frameId
+                profile.deviceId = result.frameId ?: profile.deviceId
+                profile.lastSeenAt = System.currentTimeMillis()
+                profile.lastError = null
+                frameLibrary.activeFrameId = profile.id
+                FrameStore.save(this, frameLibrary)
+                renderSavedFrames()
+                refreshDashboard()
+            },
+            onShareFrame = { frame ->
+                ShareKitDialog.show(
+                    activity = this,
+                    host = frame.host,
+                    port = frame.port,
+                    frameName = frame.name,
+                    onStatus = { msg, color -> statusText.text = msg; statusText.setTextColor(color) },
+                )
+            },
         )
         deployTab.bind(deployContainer)
         libraryTab = FrameLibraryController(
@@ -1137,11 +1167,6 @@ class MainActivity : AppCompatActivity() {
             setStatus("Enter a host or IP for the frame first.", StatusTone.Error)
             return
         }
-        if (host.endsWith(".255")) {
-            inputFrameHostLayout.error = "Use the frame address, not the broadcast address."
-            setStatus("Broadcast addresses do not work for a frame target. Use the actual host IP.", StatusTone.Error)
-            return
-        }
         if (port == null || port !in 1..65535) {
             inputFramePortLayout.error = "Use a port between 1 and 65535."
             setStatus("Port must be a valid number between 1 and 65535.", StatusTone.Error)
@@ -1248,6 +1273,7 @@ class MainActivity : AppCompatActivity() {
                     items += "Jump to Screen"
                 }
                 items += "Live View"
+                items += "Share QR + Links"
                 items += "Frame Settings"
                 items += "System Controls"
                 items += "View Diagnostics"
@@ -1296,6 +1322,14 @@ class MainActivity : AppCompatActivity() {
                                 showScreenPicker(frame, screens)
                             "Live View" ->
                                 showLiveView(frame)
+                            "Share QR + Links" ->
+                                ShareKitDialog.show(
+                                    activity = this,
+                                    host = frame.host,
+                                    port = frame.port,
+                                    frameName = frame.name,
+                                    onStatus = { msg, color -> statusText.text = msg; statusText.setTextColor(color) },
+                                )
                             "Frame Settings" ->
                                 showFrameSettingsEditor(frame)
                             "System Controls" ->

@@ -27,6 +27,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var clockView: ClockOverlayView
     private val voiceStitcher = VoiceStitcher()
     private var photoCacheWorker: PhotoCacheWorker? = null
+    private var frameoPhotoMigrator: FrameoPhotoMigrator? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var showingControl = false
     private var longPressDown = false
@@ -150,7 +151,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         Thread {
-            val uiVersionCode = 974
+            val uiVersionCode = 975
             val voiceVersionCode = 961
             val assetsDir = AssetExtractor.ensureUiAssetsExtracted(this, uiVersionCode)
             currentVoiceAssetsDir = File(assetsDir, "voice")
@@ -171,6 +172,10 @@ class MainActivity : AppCompatActivity() {
 
             // Start low-priority NEON WebP display/thumb cache builder right away.
             photoCacheWorker = PhotoCacheWorker(photosDir, File(dataDir, "photo_cache")).apply {
+                start()
+            }
+            // Seamlessly migrate any existing stock Frameo photos into lightweight WebP.
+            frameoPhotoMigrator = FrameoPhotoMigrator(photosDir, dataDir).apply {
                 start()
             }
 
@@ -348,6 +353,12 @@ class MainActivity : AppCompatActivity() {
                 return dir
             }
         }
+        val preferred = File("/sdcard/onthe8s_photos")
+        if (preferred.mkdirs() || preferred.isDirectory) {
+            if (preferred.canWrite()) {
+                return preferred
+            }
+        }
         return File(getExternalFilesDir(null) ?: filesDir, "photos").apply { mkdirs() }
     }
 
@@ -431,6 +442,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         pollingActive = false
+        frameoPhotoMigrator?.stop()
         photoCacheWorker?.stop()
         voiceStitcher.stop()
         mainHandler.removeCallbacks(redrawPump)

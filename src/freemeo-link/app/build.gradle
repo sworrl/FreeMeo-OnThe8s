@@ -3,8 +3,8 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
-def freemeoVersionCode = 6
-def freemeoVersionName = "2.1.0"
+def freemeoVersionCode = 7
+def freemeoVersionName = "2.2.0"
 
 android {
     namespace 'com.falcontechnix.freemeolink'
@@ -35,6 +35,10 @@ android {
     buildFeatures {
         buildConfig true
     }
+
+    androidResources {
+        noCompress += 'apk'
+    }
 }
 
 androidComponents {
@@ -52,4 +56,6 @@ dependencies {
     implementation 'androidx.core:core-ktx:1.12.0'
     implementation 'com.google.android.material:material:1.11.0'
     implementation 'com.google.crypto.tink:tink-android:1.12.0'
+    implementation 'com.google.zxing:core:3.5.3'
+    testImplementation 'junit:junit:4.13.2'
 }
