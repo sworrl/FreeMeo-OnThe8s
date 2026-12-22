@@ -42,9 +42,9 @@ class VoiceStitcher {
         private const val TAG = "VoiceStitcher"
         private const val MAX_CACHED = 64
         private const val TARGET_RMS = 0.075f
-        private const val TRIM_KEEP_MS = 20
+        private const val TRIM_KEEP_MS = 10
         private const val TRIM_THRESHOLD = 393 // ~0.012 * 32767
-        private const val GAP_MS = 85
+        private const val GAP_MS = 35
         private const val FADE_MS = 6
         private const val MAX_DECODE_ITERS = 2000
     }

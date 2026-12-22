@@ -11,7 +11,7 @@ android {
         applicationId "com.onthe8s"
         minSdk 23
         targetSdk 35
-        versionCode 973
+        versionCode 974
         versionName "9.6.0-rust"
 
         ndk {

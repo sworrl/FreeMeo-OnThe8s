@@ -598,7 +598,12 @@ impl VoiceEngine {
                 if day_slug == "today" || day_slug == "tonight" {
                     keys.push(format!("day/{day_slug}_2"));
                 } else if !day_slug.is_empty() {
-                    keys.push(format!("day/{day_slug}"));
+                    let pick = if (self.variant_cursor.fetch_add(1, Ordering::Relaxed) & 1) == 0 {
+                        2
+                    } else {
+                        3
+                    };
+                    keys.push(format!("day/{day_slug}_{pick}"));
                 }
                 let cond_raw = c.get(2).map(|m| m.as_str().trim()).unwrap_or("");
                 if !cond_raw.is_empty() {
@@ -643,7 +648,6 @@ impl VoiceEngine {
                         keys.push(format!("temp/{}", avg.clamp(-40, 140)));
                     }
                 }
-                keys.push("connector/for_surrounding".to_string());
             }
         } else if sl.starts_with("local forecast") {
             let hr = Local::now().hour();
@@ -775,7 +779,6 @@ impl VoiceEngine {
             if !slug.is_empty() {
                 keys.push(format!("hazard/{slug}"));
             }
-            keys.push("connector/for_area".to_string());
         } else if sl.starts_with("looks like we've moved")
             || sl.starts_with("your local on the 8's now covers")
         {
@@ -824,11 +827,36 @@ impl VoiceEngine {
 
     /// Resolve a list of logical clip keys (e.g. `transition/current_intro`, `city_in/rio_rancho_airport`)
     /// into existing MP3 clip keys using variants (`_1.._5`), alternates, and safe fallbacks.
+    /// Applies anti-repetition guards so "in your area" / "surrounding area" never echoes.
     pub fn resolve_playable_clips(&self, clip_keys: &[String]) -> Vec<String> {
         let mut out = Vec::with_capacity(clip_keys.len().min(MAX_CLIPS_PER_UTTERANCE));
-        for key in clip_keys {
-            if out.len() >= MAX_CLIPS_PER_UTTERANCE {
-                break;
+        let mut i = 0usize;
+        while i < clip_keys.len() && out.len() < MAX_CLIPS_PER_UTTERANCE {
+            let key = &clip_keys[i];
+            // If radar_for is followed by an unresolvable city, fall back to radar_intro cleanly.
+            if key == "transition/radar_for" {
+                let next_ok = clip_keys
+                    .get(i + 1)
+                    .map(|nk| !self.resolve_key_sequence(nk).is_empty())
+                    .unwrap_or(false);
+                if !next_ok {
+                    if let Some(intro) = self.find_stored_clip("transition/radar_intro") {
+                        out.push(intro);
+                    }
+                    i += 1;
+                    continue;
+                }
+            }
+            // Only emit connector/including when the following city clip actually resolves.
+            if key == "connector/including" {
+                let next_ok = clip_keys
+                    .get(i + 1)
+                    .map(|nk| nk.starts_with("city/") && !self.resolve_key_sequence(nk).is_empty())
+                    .unwrap_or(false);
+                if !next_ok {
+                    i += 2;
+                    continue;
+                }
             }
             let seq = self.resolve_key_sequence(key);
             for resolved in seq {
@@ -837,6 +865,34 @@ impl VoiceEngine {
                 }
                 out.push(resolved);
             }
+            i += 1;
+        }
+        self.clean_resolved_clips(out)
+    }
+
+    fn clean_resolved_clips(&self, clips: Vec<String>) -> Vec<String> {
+        let phrases = self.phrases.read().ok();
+        let mut out: Vec<String> = Vec::with_capacity(clips.len());
+        let mut saw_area = false;
+        for clip in clips {
+            if out.last().map(|p| p == &clip).unwrap_or(false) {
+                continue;
+            }
+            let is_area_filler = clip.starts_with("connector/for_surrounding")
+                || clip.starts_with("connector/for_area")
+                || clip.starts_with("connector/your_area");
+            if saw_area && is_area_filler {
+                continue;
+            }
+            if let Some(ref map) = phrases {
+                if let Some(tr) = map.get(&clip) {
+                    let tl = tr.to_ascii_lowercase();
+                    if tl.contains("area") || tl.contains("nearby") {
+                        saw_area = true;
+                    }
+                }
+            }
+            out.push(clip);
         }
         out
     }
@@ -867,11 +923,6 @@ impl VoiceEngine {
                     if !seq.is_empty() {
                         return seq;
                     }
-                }
-            }
-            "city" | "city_in" => {
-                if let Some(fb) = self.find_stored_clip("connector/your_area") {
-                    return vec![fb];
                 }
             }
             "high" => {
@@ -989,7 +1040,7 @@ fn parse_forecast_body(body: &str, keys: &mut Vec<String>) {
 
     if let Some(c) = rx.fc_day.captures(&lower) {
         let ds = voice_slug(c.get(1).map(|m| m.as_str()).unwrap_or(""));
-        if !ds.is_empty() {
+        if !ds.is_empty() && ds != "today" && ds != "tonight" {
             keys.push(format!("day/{ds}"));
         }
     }
@@ -1496,26 +1547,20 @@ mod tests {
                 "city/morgantown",
                 "connector/with_avg_temp",
                 "temp/44",
-                "connector/for_surrounding",
             ]
         );
         let ext = engine.text_to_clip_keys(
             "Extended forecast. Monday, Sunny, high 55, low 34. Tuesday, Mostly Cloudy, high 49, low 31."
         );
-        assert_eq!(
-            ext,
-            vec![
-                "transition/extended_intro",
-                "day/monday",
-                "condition/sunny",
-                "high/55",
-                "low/34",
-                "day/tuesday",
-                "condition/mostly_cloudy",
-                "high/49",
-                "low/31",
-            ]
-        );
+        assert_eq!(ext[0], "transition/extended_intro");
+        assert!(ext[1] == "day/monday_2" || ext[1] == "day/monday_3");
+        assert_eq!(ext[2], "condition/sunny");
+        assert_eq!(ext[3], "high/55");
+        assert_eq!(ext[4], "low/34");
+        assert!(ext[5] == "day/tuesday_2" || ext[5] == "day/tuesday_3");
+        assert_eq!(ext[6], "condition/mostly_cloudy");
+        assert_eq!(ext[7], "high/49");
+        assert_eq!(ext[8], "low/31");
         let ext_cont = engine.text_to_clip_keys("And continuing. Wednesday, Rain, high 46, low 30.");
         assert_eq!(ext_cont[0], "transition/extended_cont");
 
@@ -1575,7 +1620,7 @@ mod tests {
         );
         assert_eq!(
             engine.text_to_clip_keys("Emergency alert. Tornado Warning. Take cover."),
-            vec!["transition/hazard_intro", "hazard/tornado_warning", "connector/for_area"]
+            vec!["transition/hazard_intro", "hazard/tornado_warning"]
         );
         assert_eq!(
             engine.text_to_clip_keys("The air quality index is 28, Good"),
@@ -1608,10 +1653,18 @@ mod tests {
         let engine = VoiceEngine::new();
         engine.set_voice_dir(&vdir);
 
-        // Fallback rules: negative high -> temp, obs_count > 20 -> number + stations_reporting, unknown city -> your_area
+        // Fallback rules: negative high -> temp, obs_count > 20 -> number + stations_reporting,
+        // unknown city does NOT fall back to "your area", radar_for falls back to radar_intro,
+        // and connector/including is dropped if its city is missing.
         assert_eq!(
-            engine.resolve_playable_clips(&["high/-5".into(), "obs_count/25".into(), "city_in/unknown_town_airport".into()]),
-            vec!["temp/-5", "number/25", "connector/stations_reporting", "connector/your_area"]
+            engine.resolve_playable_clips(&[
+                "high/-5".into(),
+                "obs_count/25".into(),
+                "city_in/unknown_town_airport".into(),
+                "connector/including".into(),
+                "city/unknown_town_airport".into(),
+            ]),
+            vec!["temp/-5", "number/25", "connector/stations_reporting"]
         );
 
         // Variant rotation alternates between on_the_8s_1 and on_the_8s_2
