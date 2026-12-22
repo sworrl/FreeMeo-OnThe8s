@@ -5,11 +5,29 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+enum class FrameOwnership(
+    val label: String,
+    val allowLink: Boolean,
+    val allowSendPhotos: Boolean,
+    val autoSaveOnDeploy: Boolean,
+) {
+    MINE("My Frame", allowLink = true, allowSendPhotos = true, autoSaveOnDeploy = true),
+    FAMILY("Family (Linked)", allowLink = true, allowSendPhotos = true, autoSaveOnDeploy = true),
+    FRIEND("Friend (Handoff Only)", allowLink = false, allowSendPhotos = false, autoSaveOnDeploy = false);
+
+    companion object {
+        fun fromRaw(raw: String?): FrameOwnership {
+            return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: MINE
+        }
+    }
+}
+
 data class FrameProfile(
     val id: String = UUID.randomUUID().toString(),
     var name: String,
     var host: String,
     var port: Int = 8088,
+    var ownership: FrameOwnership = FrameOwnership.MINE,
     var deviceId: String? = null,
     var frameId: String? = null,
     var lastVersion: String? = null,
@@ -49,6 +67,7 @@ object FrameStore {
                         name = item.optString("name", "Frame"),
                         host = item.optString("host", ""),
                         port = item.optInt("port", 8088),
+                        ownership = FrameOwnership.fromRaw(item.optString("ownership", "MINE")),
                         deviceId = item.optString("deviceId", "").ifBlank { null },
                         frameId = item.optString("frameId", "").ifBlank { null },
                         lastVersion = item.optString("lastVersion", "").ifBlank { null },
@@ -89,6 +108,7 @@ object FrameStore {
                     put("name", frame.name)
                     put("host", frame.host)
                     put("port", frame.port)
+                    put("ownership", frame.ownership.name)
                     put("deviceId", frame.deviceId)
                     put("frameId", frame.frameId)
                     put("lastVersion", frame.lastVersion)

@@ -18,6 +18,7 @@ data class ConversionResult(
     val host: String,
     val port: Int = 8088,
     val frameName: String = "FreeMeo OnThe8s",
+    val ownership: FrameOwnership = FrameOwnership.MINE,
     val frameId: String? = null,
     val photoCount: Int = 0,
     val existingFrameoPhotos: Int = 0,
@@ -142,6 +143,8 @@ object FrameoConverter {
         adbPort: Int = 5555,
         payloadSource: ApkPayloadSource,
         customApkUri: Uri? = null,
+        desiredFrameName: String = "",
+        ownership: FrameOwnership = FrameOwnership.MINE,
         blankCleanSetup: Boolean = true,
         setDefaultLauncher: Boolean = true,
         onProgress: (pct: Int, step: String, detail: String) -> Unit,
@@ -247,7 +250,7 @@ object FrameoConverter {
             // Wait for Rust server on port 8088.
             var onlineStatus: FrameProbeResult? = null
             var photoCount = 0
-            var frameName = "FreeMeo OnThe8s"
+            var frameName = desiredFrameName.trim().ifBlank { "FreeMeo OnThe8s" }
             var frameId: String? = null
             for (attempt in 1..24) {
                 val pct = 90 + (attempt * 8 / 24).coerceAtMost(8)
@@ -255,10 +258,15 @@ object FrameoConverter {
                 val probe = FrameApiClient.probe(host, 8088)
                 if (probe.reachable) {
                     onlineStatus = probe
+                    if (desiredFrameName.isNotBlank()) {
+                        pushFrameName(host, 8088, desiredFrameName.trim())
+                    }
                     val full = fetchRawStatus(host, 8088)
                     if (full != null) {
                         photoCount = full.optInt("photoCount", 0)
-                        frameName = full.optString("frameName", frameName).ifBlank { frameName }
+                        if (desiredFrameName.isBlank()) {
+                            frameName = full.optString("frameName", frameName).ifBlank { frameName }
+                        }
                         frameId = full.optString("frameId", "").ifBlank { probe.deviceId }
                     } else {
                         frameId = probe.deviceId
@@ -273,12 +281,13 @@ object FrameoConverter {
             } else null
 
             if (onlineStatus != null) {
-                log(100, "Done", "Live on $host:8088! Photos ready: $photoCount (Frameo originals: $existingFrameoPhotos).")
+                log(100, "Done", "$frameName (${ownership.label}) live on $host:8088! Photos: $photoCount.")
                 ConversionResult(
                     success = true,
                     host = host,
                     port = 8088,
                     frameName = frameName,
+                    ownership = ownership,
                     frameId = frameId,
                     photoCount = photoCount,
                     existingFrameoPhotos = existingFrameoPhotos,
@@ -291,6 +300,7 @@ object FrameoConverter {
                     host = host,
                     port = 8088,
                     frameName = frameName,
+                    ownership = ownership,
                     existingFrameoPhotos = existingFrameoPhotos,
                     logLines = logLines,
                     error = "Installed and launched, still warming up on port 8088. Check again in 15 seconds.",
@@ -338,6 +348,26 @@ object FrameoConverter {
                     ?: throw IllegalStateException("Cannot open selected APK")
                 Triple(inp, size, "custom APK")
             }
+        }
+    }
+
+    private fun pushFrameName(host: String, port: Int, frameName: String) {
+        try {
+            val conn = (URL("http://$host:$port/api/settings/set").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 2_000
+                readTimeout = 3_000
+                doOutput = true
+            }
+            try {
+                val payload = JSONObject().put("frame_name", frameName).toString().toByteArray(Charsets.UTF_8)
+                conn.outputStream.use { it.write(payload) }
+                conn.responseCode
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
         }
     }
 

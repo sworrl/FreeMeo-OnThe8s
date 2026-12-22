@@ -36,6 +36,23 @@ class ShareKitTest {
         assertEquals(expected, actual)
     }
 
+    @Test
+    fun ownershipModelEnforcesFriendHandoffVsFamily() {
+        assertTrue(FrameOwnership.MINE.allowLink)
+        assertTrue(FrameOwnership.MINE.allowSendPhotos)
+        assertTrue(FrameOwnership.MINE.autoSaveOnDeploy)
+
+        assertTrue(FrameOwnership.FAMILY.allowLink)
+        assertTrue(FrameOwnership.FAMILY.allowSendPhotos)
+        assertTrue(FrameOwnership.FAMILY.autoSaveOnDeploy)
+
+        assertTrue(!FrameOwnership.FRIEND.allowLink)
+        assertTrue(!FrameOwnership.FRIEND.allowSendPhotos)
+        assertTrue(!FrameOwnership.FRIEND.autoSaveOnDeploy)
+        assertEquals(FrameOwnership.FRIEND, FrameOwnership.fromRaw("friend"))
+        assertEquals(FrameOwnership.MINE, FrameOwnership.fromRaw("unknown"))
+    }
+
     private fun hmac(data: String, key: String): String {
         val mac = Mac.getInstance("HmacSHA512")
         mac.init(SecretKeySpec(key.toByteArray(Charsets.US_ASCII), "HmacSHA512"))

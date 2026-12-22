@@ -282,25 +282,30 @@ class MainActivity : AppCompatActivity() {
             pickApkLauncher = pickApkFile,
             pickBootAnimLauncher = pickBootAnimFile,
             onFrameConverted = { result ->
-                val existing = frameLibrary.frames.firstOrNull {
-                    (!result.frameId.isNullOrBlank() && it.frameId == result.frameId) ||
-                        (it.host.equals(result.host, ignoreCase = true) && it.port == result.port)
+                if (result.ownership.autoSaveOnDeploy) {
+                    val existing = frameLibrary.frames.firstOrNull {
+                        (!result.frameId.isNullOrBlank() && it.frameId == result.frameId) ||
+                            (it.host.equals(result.host, ignoreCase = true) && it.port == result.port)
+                    }
+                    val profile = existing ?: FrameProfile(
+                        name = result.frameName.ifBlank { "Frame ${frameLibrary.frames.size + 1}" },
+                        host = result.host,
+                        port = result.port,
+                        ownership = result.ownership,
+                    ).also { frameLibrary.frames += it }
+                    profile.name = result.frameName.ifBlank { profile.name }
+                    profile.host = result.host
+                    profile.port = result.port
+                    profile.ownership = result.ownership
+                    profile.frameId = result.frameId ?: profile.frameId
+                    profile.deviceId = result.frameId ?: profile.deviceId
+                    profile.lastSeenAt = System.currentTimeMillis()
+                    profile.lastError = null
+                    frameLibrary.activeFrameId = profile.id
+                    FrameStore.save(this, frameLibrary)
+                    renderSavedFrames()
+                    refreshDashboard()
                 }
-                val profile = existing ?: FrameProfile(
-                    name = result.frameName.ifBlank { "Frame ${frameLibrary.frames.size + 1}" },
-                    host = result.host,
-                    port = result.port,
-                ).also { frameLibrary.frames += it }
-                profile.host = result.host
-                profile.port = result.port
-                profile.frameId = result.frameId ?: profile.frameId
-                profile.deviceId = result.frameId ?: profile.deviceId
-                profile.lastSeenAt = System.currentTimeMillis()
-                profile.lastError = null
-                frameLibrary.activeFrameId = profile.id
-                FrameStore.save(this, frameLibrary)
-                renderSavedFrames()
-                refreshDashboard()
             },
             onShareFrame = { frame ->
                 ShareKitDialog.show(
@@ -471,10 +476,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupActions() {
         buttonPickPhotos.setOnClickListener {
-            if (activeFrame() == null) {
+            val active = activeFrame()
+            if (active == null) {
                 setStatus(
                     "Pick blocked until a frame is selected. Save or choose a frame first.",
                     StatusTone.Warning
+                )
+                return@setOnClickListener
+            }
+            if (!active.ownership.allowSendPhotos) {
+                setStatus(
+                    "${active.name} is set to ${active.ownership.label}. Switch ownership to Family or My Frame to send photos.",
+                    StatusTone.Warning,
                 )
                 return@setOnClickListener
             }
@@ -568,6 +581,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun pairActiveOrManualFrame() {
         if (pairingInProgress) return
+        val active = activeFrame()
+        if (active != null && !active.ownership.allowLink) {
+            setStatus(
+                "${active.name} is set to ${active.ownership.label} (linking blocked).",
+                StatusTone.Warning,
+            )
+            return
+        }
 
         val target = resolvePairTarget()
         if (target == null) {
@@ -2095,6 +2116,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun sendPhotos(uris: List<Uri>, target: FrameProfile) {
+        if (!target.ownership.allowSendPhotos) {
+            setStatus(
+                "${target.name} is set to ${target.ownership.label}. Sending photos is blocked.",
+                StatusTone.Warning,
+            )
+            return
+        }
         if (sending || uris.isEmpty()) return
         sending = true
         buttonPickPhotos.isEnabled = false
@@ -2220,6 +2248,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startSendFlow(frame: FrameProfile) {
+        if (!frame.ownership.allowSendPhotos) {
+            setStatus(
+                "${frame.name} is set to ${frame.ownership.label}. Switch ownership to Family or My Frame to send photos.",
+                StatusTone.Warning,
+            )
+            return
+        }
         activateFrame(frame)
         openPhotoSourcePicker()
     }
@@ -2282,6 +2317,7 @@ class MainActivity : AppCompatActivity() {
         popup.menu.add(0, 4, 3, "Open Controls")
         popup.menu.add(0, 5, 4, "View Diagnostics")
         popup.menu.add(0, 6, 5, "Edit Details")
+        popup.menu.add(0, 10, 5, "Ownership (${frame.ownership.label})")
         if (PairingStore.hasSharedSecret(this, frame.id)) {
             popup.menu.add(0, 7, 6, "Clear Pairing")
         }
@@ -2305,6 +2341,7 @@ class MainActivity : AppCompatActivity() {
                     fillManualEditor(frame.name, frame.host, frame.port, frame.id)
                     setStatus("Editing ${frame.name}. Update the fields, then save.", StatusTone.Neutral)
                 }
+                10 -> showOwnershipPickerDialog(frame)
                 7 -> showClearPairingDialog(frame)
                 8 -> showDeleteFrameDialog(frame)
                 9 -> {
@@ -2447,7 +2484,11 @@ class MainActivity : AppCompatActivity() {
 
         actions.addView(buildActionButton("Send") {
             startSendFlow(frame)
-        }.apply { setMargins(start = dp(ACTION_ROW_GAP_DP)) })
+        }.apply {
+            isEnabled = frame.ownership.allowSendPhotos
+            alpha = if (frame.ownership.allowSendPhotos) 1f else 0.45f
+            setMargins(start = dp(ACTION_ROW_GAP_DP))
+        })
 
         actions.addView(buildActionButton("Check") {
             probeSingleFrame(frame)
@@ -2541,6 +2582,18 @@ class MainActivity : AppCompatActivity() {
         )
         row.addView(statusChip)
 
+        val ownerBg = when (frame.ownership) {
+            FrameOwnership.MINE -> CHIP_BG_OK
+            FrameOwnership.FAMILY -> CHIP_BG_IDLE
+            FrameOwnership.FRIEND -> CHIP_BG_WARN
+        }
+        val ownerLabel = when (frame.ownership) {
+            FrameOwnership.MINE -> "Mine"
+            FrameOwnership.FAMILY -> "Family"
+            FrameOwnership.FRIEND -> "Friend · No Send"
+        }
+        row.addView(createChip(ownerLabel, ownerBg).apply { setMargins(start = dp(8)) })
+
         val pairingChip = when {
             PairingStore.hasSharedSecret(this, frame.id) && frame.lastPairingError.isNullOrBlank() ->
                 createChip("Paired", CHIP_BG_OK)
@@ -2603,6 +2656,30 @@ class MainActivity : AppCompatActivity() {
                 dp(10),
             )
         }
+    }
+
+    private fun showOwnershipPickerDialog(frame: FrameProfile) {
+        val options = FrameOwnership.entries.toTypedArray()
+        val labels = options.map { it.label }.toTypedArray()
+        val currentIdx = options.indexOf(frame.ownership).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Ownership for ${frame.name}")
+            .setSingleChoiceItems(labels, currentIdx) { dialog, which ->
+                val chosen = options[which]
+                frame.ownership = chosen
+                if (!chosen.allowLink && PairingStore.hasSharedSecret(this, frame.id)) {
+                    PairingStore.clearSharedSecret(this, frame.id)
+                    frame.pairedAt = 0L
+                    frame.lastPairVerifiedAt = 0L
+                }
+                FrameStore.save(this, frameLibrary)
+                renderSavedFrames()
+                updatePairingSummary()
+                setStatus("${frame.name} set to ${chosen.label}.", StatusTone.Success)
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun probeSingleFrame(frame: FrameProfile) {

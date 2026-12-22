@@ -9,6 +9,8 @@ import android.view.View
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.ActivityResultLauncher
@@ -391,30 +393,112 @@ class DeployTabController(
         if (converting) return
         val blank = blankCleanCheck?.isChecked != false
         val setHome = setLauncherCheck?.isChecked != false
+
+        val dialogBody = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), dp(4))
+        }
+        val nameLabel = TextView(activity).apply {
+            text = "Frame Name"
+            setTextColor(COLOR_LABEL)
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        val nameInput = EditText(activity).apply {
+            hint = "e.g. Mom & Dad's Frame, Living Room"
+            setText(dev.model.takeIf { it.isNotBlank() && !it.startsWith("ADB Device") } ?: "FreeMeo Frame")
+            setHintTextColor(COLOR_MUTED)
+            setTextColor(COLOR_TEXT)
+            textSize = 14f
+            setSingleLine()
+            setBackgroundColor(COLOR_INPUT_BG)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(4); bottomMargin = dp(12) }
+        }
+        val ownerLabel = TextView(activity).apply {
+            text = "Ownership & Permissions"
+            setTextColor(COLOR_LABEL)
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        val ownerGroup = RadioGroup(activity).apply {
+            orientation = RadioGroup.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(4); bottomMargin = dp(8) }
+        }
+        val rbMine = RadioButton(activity).apply {
+            id = View.generateViewId()
+            text = "My Frame (save to phone, link, send photos)"
+            setTextColor(COLOR_TEXT)
+            textSize = 13f
+        }
+        val rbFamily = RadioButton(activity).apply {
+            id = View.generateViewId()
+            text = "Family (save to phone, link, send photos)"
+            setTextColor(COLOR_TEXT)
+            textSize = 13f
+        }
+        val rbFriend = RadioButton(activity).apply {
+            id = View.generateViewId()
+            text = "Friend Handoff (flash + QR/link kit only; do NOT link or send my photos)"
+            setTextColor(COLOR_GOLD)
+            textSize = 13f
+        }
+        ownerGroup.addView(rbMine)
+        ownerGroup.addView(rbFamily)
+        ownerGroup.addView(rbFriend)
+        ownerGroup.check(if (dev.alreadyFreemeo) rbMine.id else rbFamily.id)
+
+        val summary = TextView(activity).apply {
+            text = buildString {
+                append("Target: ${dev.host}:${dev.port}\n")
+                if (blank) append("- Blank setup (no personal API keys or pairings)\n")
+                if (setHome) append("- Sets FreeMeo as default home launcher\n")
+                append("- Keeps existing Frameo photos safe & converts to WebP\n")
+                append("If the frame shows an Allow Debugging prompt, tap Allow.")
+            }
+            setTextColor(COLOR_MUTED)
+            textSize = 11f
+        }
+        dialogBody.addView(nameLabel)
+        dialogBody.addView(nameInput)
+        dialogBody.addView(ownerLabel)
+        dialogBody.addView(ownerGroup)
+        dialogBody.addView(summary)
+
         AlertDialog.Builder(activity)
-            .setTitle("Convert ${dev.host}?")
-            .setMessage(
-                buildString {
-                    append("This will install FreeMeo: OnThe8s via standard WiFi ADB on ${dev.host}:${dev.port}.\n\n")
-                    if (blank) append("- Blank setup (no personal API keys or pairings)\n")
-                    if (setHome) append("- Sets FreeMeo as default home launcher\n")
-                    append("- Keeps existing Frameo photos safe and auto-plays them while converting to WebP\n")
-                    append("\nIf the frame shows an Allow Debugging prompt, tap Allow.")
-                },
-            )
+            .setTitle("Deploy to ${dev.host}")
+            .setView(dialogBody)
             .setPositiveButton("Convert Now") { _, _ ->
-                runConversion(dev, blank, setHome)
+                val chosenName = nameInput.text?.toString()?.trim().orEmpty().ifBlank { "FreeMeo Frame" }
+                val ownership = when (ownerGroup.checkedRadioButtonId) {
+                    rbFriend.id -> FrameOwnership.FRIEND
+                    rbFamily.id -> FrameOwnership.FAMILY
+                    else -> FrameOwnership.MINE
+                }
+                runConversion(dev, chosenName, ownership, blank, setHome)
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun runConversion(dev: DiscoveredAdbDevice, blankClean: Boolean, setHome: Boolean) {
+    private fun runConversion(
+        dev: DiscoveredAdbDevice,
+        desiredName: String,
+        ownership: FrameOwnership,
+        blankClean: Boolean,
+        setHome: Boolean,
+    ) {
         if (converting) return
         converting = true
         convertProgressCard?.visibility = View.VISIBLE
         convertProgressBar?.progress = 2
-        convertStepText?.text = "Starting conversion on ${dev.host}..."
+        convertStepText?.text = "Starting $desiredName (${ownership.label}) on ${dev.host}..."
         convertStepText?.setTextColor(COLOR_GOLD)
         convertLogText?.text = ""
 
@@ -428,6 +512,8 @@ class DeployTabController(
                 adbPort = dev.port,
                 payloadSource = src,
                 customApkUri = customUri,
+                desiredFrameName = desiredName,
+                ownership = ownership,
                 blankCleanSetup = blankClean,
                 setDefaultLauncher = setHome,
             ) { pct, step, detail ->
@@ -441,9 +527,14 @@ class DeployTabController(
                 converting = false
                 if (result.success) {
                     convertProgressBar?.progress = 100
-                    convertStepText?.text = "Converted! ${result.photoCount} photo(s) ready."
+                    convertStepText?.text = "Converted ${result.frameName}! ${result.photoCount} photo(s) ready."
                     convertStepText?.setTextColor(COLOR_GREEN)
-                    setStatus("Converted ${result.host} to FreeMeo: OnThe8s.", COLOR_GREEN)
+                    val note = if (!result.ownership.autoSaveOnDeploy) {
+                        "Converted ${result.frameName} (Friend Handoff - not saved to your phone)."
+                    } else {
+                        "Converted ${result.frameName} (${result.ownership.label})."
+                    }
+                    setStatus(note, COLOR_GREEN)
                     onFrameConverted(result)
                     ShareKitDialog.show(
                         activity = activity,
