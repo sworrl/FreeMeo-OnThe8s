@@ -30,7 +30,7 @@ a{color:#4fc3f7}
     <h1>FreeMeo: OnThe8s Control</h1>
     <div class="meta" id="status-line">Connecting...</div>
   </div>
-  <div><a href="/display">Open Kiosk Display</a></div>
+  <div><a href="http://127.0.0.1:8089/?nativeClock=1">Open Kiosk Display</a></div>
 </header>
 
 <div class="grid">
@@ -68,8 +68,14 @@ a{color:#4fc3f7}
       <button class="warn" onclick="post('/api/voice/stop')">Stop Voice</button>
     </div>
     <div class="row">
+      <button id="btn-mute-voice" onclick="toggleMute()">Mute Voice</button>
       <button onclick="post('/api/voice/speak-weather')">Speak Current Weather (Allen Jackson)</button>
     </div>
+    <label for="quiet-hours">Night Quiet Hours (10 PM - 8 AM)</label>
+    <select id="quiet-hours" onchange="saveSetting('quiet_hours_enabled', this.value)">
+      <option value="true">On (Mute Allen Jackson 10 PM - 8 AM)</option>
+      <option value="false">Off</option>
+    </select>
     <label for="speak-text">Speak Announcement</label>
     <input id="speak-text" placeholder="Now it's time for your Local on the 8's">
     <div class="row" style="margin-top:8px">
@@ -150,6 +156,13 @@ function post(url, body){
   }).then(function(r){ return r.json(); }).then(function(j){ toast('OK: ' + (j.status || 'done')); refresh(); return j; });
 }
 function saveSetting(k, v){ var o = {}; o[k] = String(v); return post('/api/settings/set', o); }
+var _voiceMuted = false;
+function toggleMute(){
+  var next = !_voiceMuted;
+  post('/api/settings/set', { voice_muted: next ? 'true' : 'false' }).then(function(){
+    if(next) post('/api/voice/stop');
+  });
+}
 function speak(){ post('/api/speak', { text: document.getElementById('speak-text').value }); }
 function triggerHost(id){ post('/api/host/trigger', { id: id }); }
 function saveLocation(){
@@ -199,6 +212,13 @@ function refresh(){
     if(st.lon) document.getElementById('lon').value = st.lon;
     if(st.crt_enabled) document.getElementById('crt').value = st.crt_enabled;
     if(st.broadcast_era) document.getElementById('era').value = st.broadcast_era;
+    if(st.quiet_hours_enabled) document.getElementById('quiet-hours').value = st.quiet_hours_enabled;
+    _voiceMuted = (st.voice_muted === 'true' || st.voice_muted === '1');
+    var mb = document.getElementById('btn-mute-voice');
+    if(mb){
+      mb.textContent = _voiceMuted ? 'Unmute Allen Jackson Voice' : 'Mute Allen Jackson Voice';
+      mb.className = _voiceMuted ? 'warn' : '';
+    }
   }).catch(function(){});
   fetch('/api/voice/status').then(function(r){ return r.json(); }).then(function(v){
     document.getElementById('voice-info').textContent = 'Allen Jackson MP3s: ' + (v.mp3_count || 0) + ' | Lexicon phrases: ' + (v.phrase_count || 0) + (v.speaking ? ' | SPEAKING' : '');

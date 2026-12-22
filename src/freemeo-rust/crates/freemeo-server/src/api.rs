@@ -590,7 +590,10 @@ async fn handle_mode_weather(State(s): State<Arc<AppState>>) -> Json<Value> {
     s.photos.set_mode(DisplayMode::Weather);
     let muted = s.settings.is_truthy("voice_muted");
     s.voice.set_muted(muted);
-    if !s.photos.is_night_mode() && !muted {
+    if !s.photos.is_night_mode()
+        && !muted
+        && !freemeo_core::voice::is_quiet_hours_now(&s.settings)
+    {
         let outcome = s.voice.speak(
             "Now it's time for your Local on the 8's",
             SpeakTrigger::WeatherCycle,

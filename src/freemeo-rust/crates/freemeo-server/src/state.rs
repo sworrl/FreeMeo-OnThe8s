@@ -158,7 +158,8 @@ impl AppState {
                             s.photos.set_mode(DisplayMode::Weather);
                             let night = s.photos.is_night_mode();
                             let muted = s.settings.is_truthy("voice_muted");
-                            if !night && !muted {
+                            let quiet = freemeo_core::voice::is_quiet_hours_now(&s.settings);
+                            if !night && !muted && !quiet {
                                 s.voice.set_muted(false);
                                 let outcome = s.voice.speak(
                                     "Now it's time for your Local on the 8's",

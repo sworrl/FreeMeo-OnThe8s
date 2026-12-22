@@ -1,6 +1,9 @@
 package com.weatherstartv
 
 import android.annotation.SuppressLint
+import android.app.AlertDialog
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -11,16 +14,22 @@ import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONObject
 import java.io.File
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
@@ -31,6 +40,9 @@ class MainActivity : AppCompatActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var showingControl = false
     private var longPressDown = false
+    private var touchDownX = 0f
+    private var touchDownY = 0f
+    private var quickMenuDialog: AlertDialog? = null
     @Volatile private var pollingActive = true
     @Volatile private var lastMode = "photos"
     @Volatile private var lastVoiceGen = 0L
@@ -76,14 +88,14 @@ class MainActivity : AppCompatActivity() {
 
     private val openControlRunnable = Runnable {
         if (longPressDown) {
-            showingControl = !showingControl
-            syncClockVisibility()
-            val url = if (showingControl) {
-                "http://127.0.0.1:8088/control"
+            longPressDown = false
+            if (showingControl) {
+                showingControl = false
+                syncClockVisibility()
+                webView.loadUrl("http://127.0.0.1:8089/?nativeClock=1")
             } else {
-                "http://127.0.0.1:8089/?nativeClock=1"
+                showQuickMenuOverlay()
             }
-            webView.loadUrl(url)
         }
     }
 
@@ -120,7 +132,23 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(AndroidClockBridge(), "AndroidClock")
         webView.addJavascriptInterface(AndroidVoiceBridge(), "AndroidVoice")
         webView.webChromeClient = WebChromeClient()
-        webView.webViewClient = WebViewClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                if (request?.isForMainFrame == true && showingControl) {
+                    showingControl = false
+                    syncClockVisibility()
+                    mainHandler.postDelayed({
+                        if (::webView.isInitialized) {
+                            webView.loadUrl("http://127.0.0.1:8089/?nativeClock=1")
+                        }
+                    }, 400L)
+                }
+            }
+        }
         mainHandler.post(redrawPump)
 
         val ws = webView.settings
@@ -140,7 +168,16 @@ class MainActivity : AppCompatActivity() {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     longPressDown = true
+                    touchDownX = event.x
+                    touchDownY = event.y
+                    mainHandler.removeCallbacks(openControlRunnable)
                     mainHandler.postDelayed(openControlRunnable, 1500L)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (longPressDown && (abs(event.x - touchDownX) > 40f || abs(event.y - touchDownY) > 40f)) {
+                        longPressDown = false
+                        mainHandler.removeCallbacks(openControlRunnable)
+                    }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     longPressDown = false
@@ -151,7 +188,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         Thread {
-            val uiVersionCode = 976
+            val uiVersionCode = 977
             val voiceVersionCode = 961
             val assetsDir = AssetExtractor.ensureUiAssetsExtracted(this, uiVersionCode)
             currentVoiceAssetsDir = File(assetsDir, "voice")
@@ -264,6 +301,161 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
+    }
+
+    private fun showQuickMenuOverlay() {
+        if (isFinishing || isDestroyed) return
+        if (quickMenuDialog?.isShowing == true) return
+        Thread {
+            val settingsBody = fetchJson("http://127.0.0.1:8088/api/settings/get")
+            val statusBody = fetchJson("http://127.0.0.1:8088/api/status")
+            val settingsObj = runCatching { JSONObject(settingsBody ?: "{}").optJSONObject("settings") }.getOrNull()
+            val statusObj = runCatching { JSONObject(statusBody ?: "{}") }.getOrNull()
+            val voiceMuted = settingsObj?.optString("voice_muted", "false").let { it == "true" || it == "1" }
+            val quietOn = settingsObj?.optString("quiet_hours_enabled", "true").let { it != "false" && it != "0" }
+            val nightOn = statusObj?.optBoolean("nightMode", false) ?: false
+            val musicOn = statusObj?.optBoolean("musicEnabled", true) ?: true
+            val mode = statusObj?.optString("mode", "PHOTO") ?: "PHOTO"
+
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                val pad = (16 * resources.displayMetrics.density).toInt()
+                val root = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundColor(Color.parseColor("#0D1B2A"))
+                    setPadding(pad, pad, pad, pad)
+                }
+                val title = TextView(this).apply {
+                    text = "FreeMeo: OnThe8s"
+                    setTextColor(Color.parseColor("#FFD54F"))
+                    textSize = 20f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setPadding(0, 0, 0, pad / 2)
+                }
+                root.addView(title)
+
+                var curMuted = voiceMuted
+                var curQuiet = quietOn
+                var curNight = nightOn
+                var curMusic = musicOn
+                var curMode = mode
+
+                fun addMenuBtn(label: String, bgHex: String = "#1D3557", onClick: (Button) -> Unit): Button {
+                    val b = Button(this).apply {
+                        text = label
+                        isAllCaps = false
+                        textSize = 15f
+                        setTextColor(Color.WHITE)
+                        setBackgroundColor(Color.parseColor(bgHex))
+                        val lp = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        )
+                        lp.bottomMargin = pad / 2
+                        layoutParams = lp
+                        setOnClickListener { onClick(this) }
+                    }
+                    root.addView(b)
+                    return b
+                }
+
+                addMenuBtn(
+                    if (curMuted) "Allen Jackson Voice: MUTED (Tap to Unmute)" else "Mute Allen Jackson Voice",
+                    if (curMuted) "#7A2020" else "#1D3557",
+                ) { btn ->
+                    curMuted = !curMuted
+                    btn.text = if (curMuted) "Allen Jackson Voice: MUTED (Tap to Unmute)" else "Mute Allen Jackson Voice"
+                    btn.setBackgroundColor(Color.parseColor(if (curMuted) "#7A2020" else "#1D3557"))
+                    postJsonAsync("http://127.0.0.1:8088/api/settings/set", "{\"voice_muted\":\"$curMuted\"}")
+                    if (curMuted) {
+                        voiceStitcher.stop()
+                        setMusicDuck(false)
+                        postJsonAsync("http://127.0.0.1:8088/api/voice/stop", "{}")
+                    }
+                }
+
+                addMenuBtn(
+                    if (curQuiet) "Night Quiet Hours (10 PM - 8 AM): ON" else "Night Quiet Hours (10 PM - 8 AM): OFF",
+                ) { btn ->
+                    curQuiet = !curQuiet
+                    btn.text = if (curQuiet) "Night Quiet Hours (10 PM - 8 AM): ON" else "Night Quiet Hours (10 PM - 8 AM): OFF"
+                    postJsonAsync("http://127.0.0.1:8088/api/settings/set", "{\"quiet_hours_enabled\":\"$curQuiet\"}")
+                }
+
+                addMenuBtn(
+                    if (curNight) "Night Mode: ON (Tap to Disable)" else "Night Mode: OFF",
+                ) { btn ->
+                    curNight = !curNight
+                    btn.text = if (curNight) "Night Mode: ON (Tap to Disable)" else "Night Mode: OFF"
+                    postJsonAsync(
+                        if (curNight) "http://127.0.0.1:8088/api/night/on" else "http://127.0.0.1:8088/api/night/off",
+                        "{}",
+                    )
+                }
+
+                addMenuBtn(
+                    if (curMode == "PHOTO") "Switch to Weather Broadcast Mode" else "Switch to Photo + Clock Mode",
+                ) { btn ->
+                    val nextWeather = (curMode == "PHOTO")
+                    curMode = if (nextWeather) "WEATHER" else "PHOTO"
+                    btn.text = if (curMode == "PHOTO") "Switch to Weather Broadcast Mode" else "Switch to Photo + Clock Mode"
+                    postJsonAsync(
+                        if (nextWeather) "http://127.0.0.1:8088/api/mode/weather" else "http://127.0.0.1:8088/api/mode/photos",
+                        "{}",
+                    )
+                }
+
+                addMenuBtn(if (curMusic) "Pause Music" else "Play Music") { btn ->
+                    curMusic = !curMusic
+                    btn.text = if (curMusic) "Pause Music" else "Play Music"
+                    postJsonAsync(
+                        if (curMusic) "http://127.0.0.1:8088/api/music/play" else "http://127.0.0.1:8088/api/music/pause",
+                        "{}",
+                    )
+                }
+
+                addMenuBtn("Reload Display", "#24476E") {
+                    quickMenuDialog?.dismiss()
+                    showingControl = false
+                    syncClockVisibility()
+                    webView.loadUrl("http://127.0.0.1:8089/?nativeClock=1")
+                }
+
+                addMenuBtn("Open Web Control Panel", "#24476E") {
+                    quickMenuDialog?.dismiss()
+                    showingControl = true
+                    syncClockVisibility()
+                    webView.loadUrl("http://127.0.0.1:8088/control")
+                }
+
+                val dlg = AlertDialog.Builder(this)
+                    .setView(root)
+                    .setNegativeButton("Close", null)
+                    .create()
+                dlg.setOnDismissListener {
+                    applyImmersiveMode()
+                }
+                quickMenuDialog = dlg
+                dlg.show()
+            }
+        }.start()
+    }
+
+    private fun postJsonAsync(urlStr: String, body: String) {
+        Thread {
+            try {
+                val conn = URL(urlStr).openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 1500
+                conn.readTimeout = 2500
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+                conn.responseCode
+                conn.disconnect()
+            } catch (_: Throwable) {
+            }
+        }.start()
     }
 
     private fun ackVoice(gen: Long) {
@@ -434,6 +626,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        longPressDown = false
+        mainHandler.removeCallbacks(openControlRunnable)
         if (::clockView.isInitialized) {
             clockView.stopLoop()
         }

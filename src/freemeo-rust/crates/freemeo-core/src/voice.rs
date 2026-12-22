@@ -404,6 +404,16 @@ impl VoiceEngine {
             };
         }
 
+        if trigger == SpeakTrigger::WeatherCycle && is_quiet_hours_now(settings) {
+            return SpeakOutcome {
+                accepted: false,
+                reason: "quiet_hours_22_08".into(),
+                generation: self.generation(),
+                clips: vec![],
+                clip_urls: vec![],
+            };
+        }
+
         let has_dir = self.has_voice_dir();
         let clip_urls: Vec<String> = clips
             .iter()
@@ -1297,6 +1307,21 @@ fn build_condition_alternates(slug: &str) -> Vec<String> {
     out
 }
 
+pub fn is_quiet_hour(hour_24: u32, enabled: bool) -> bool {
+    enabled && !(8..22).contains(&hour_24)
+}
+
+pub fn is_quiet_hours_now(settings: &SettingsStore) -> bool {
+    let enabled = settings
+        .get("quiet_hours_enabled")
+        .map(|v| {
+            let t = v.trim();
+            !t.eq_ignore_ascii_case("false") && t != "0" && !t.eq_ignore_ascii_case("off")
+        })
+        .unwrap_or(true);
+    is_quiet_hour(Local::now().hour(), enabled)
+}
+
 fn is_safe_rel_path(s: &str) -> bool {
     !s.is_empty() && !s.contains("..") && !s.contains('\\') && !s.starts_with('/')
 }
@@ -1429,6 +1454,7 @@ mod tests {
     fn test_settings() -> (PathBuf, SettingsStore) {
         let dir = std::env::temp_dir().join(format!("freemeo_voice_{}", rand::random::<u64>()));
         let store = SettingsStore::open(&dir).unwrap();
+        let _ = store.set("quiet_hours_enabled", "false");
         (dir, store)
     }
 
@@ -1701,5 +1727,16 @@ mod tests {
         assert!(!engine.is_speaking());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quiet_hours_suppresses_weather_cycle_10pm_to_8am() {
+        for h in [22, 23, 0, 1, 4, 7] {
+            assert!(is_quiet_hour(h, true), "expected hour {h} to be quiet");
+            assert!(!is_quiet_hour(h, false), "expected disabled quiet hours to allow {h}");
+        }
+        for h in [8, 9, 12, 17, 21] {
+            assert!(!is_quiet_hour(h, true), "expected hour {h} to be active");
+        }
     }
 }

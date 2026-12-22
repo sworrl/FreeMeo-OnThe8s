@@ -263,6 +263,7 @@ pub fn default_settings() -> BTreeMap<String, String> {
     m.insert("voice_boot_enabled".into(), "false".into());
     m.insert("voice_announce_move".into(), "false".into());
     m.insert("voice_muted".into(), "false".into());
+    m.insert("quiet_hours_enabled".into(), "true".into());
     m.insert("clock_accent".into(), "#FFD54F".into());
     m.insert("clock_opacity".into(), "220".into());
     m.insert("photo_interval_sec".into(), "30".into());
