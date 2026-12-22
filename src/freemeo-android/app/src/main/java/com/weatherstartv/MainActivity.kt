@@ -188,7 +188,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         Thread {
-            val uiVersionCode = 977
+            val uiVersionCode = 978
             val voiceVersionCode = 961
             val assetsDir = AssetExtractor.ensureUiAssetsExtracted(this, uiVersionCode)
             currentVoiceAssetsDir = File(assetsDir, "voice")

@@ -1277,6 +1277,7 @@
   var lastPhotoName = '';
   var loadingPhotoName = '';
   var lastModeChangeMs = 0;
+  var weatherEnteredAtMs = 0;
   var weatherData = null;
   var duckSmoothed = 0;
   var lastKbIdx = -1;
@@ -1992,6 +1993,7 @@
     }
 
     if (mode === 'weather') {
+      weatherEnteredAtMs = Date.now();
       if (!weatherLoaded) {
         weatherLoaded = true;
         weatherFrame.onload = function () {
@@ -2464,6 +2466,7 @@
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'weatherCycleComplete') {
       if (currentMode !== 'weather') return;
+      if (Date.now() - weatherEnteredAtMs < 45000) return;
       lastModeChangeMs = Date.now();
       fetch('/api/mode/photos', { method: 'POST' }).catch(function () {});
       showMode('photos');
