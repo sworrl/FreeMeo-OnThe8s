@@ -26,7 +26,7 @@ Single-file Python 3 script that handles the complete jailbreak process.
 python3 frameo_jailbreak.py
 
 # Specify device manually
-python3 frameo_jailbreak.py --device 10.3.70.123:5555
+python3 frameo_jailbreak.py --device 192.168.1.100:5555
 
 # Backup only (no modifications)
 python3 frameo_jailbreak.py --backup-only

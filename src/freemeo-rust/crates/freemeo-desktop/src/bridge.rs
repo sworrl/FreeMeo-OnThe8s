@@ -420,12 +420,12 @@ mod tests {
 
     #[test]
     fn query_param_extract_and_strip() {
-        let q = Some("host=http%3A%2F%2F10.3.70.255%3A8088&name=test.jpg&t=123");
+        let q = Some("host=http%3A%2F%2F192.168.1.100%3A8088&name=test.jpg&t=123");
         assert_eq!(
             extract_query_param(q, "host").as_deref(),
-            Some("http://10.3.70.255:8088")
+            Some("http://192.168.1.100:8088")
         );
         assert_eq!(strip_query_param(q, "host"), "name=test.jpg&t=123");
-        assert_eq!(strip_query_param(Some("host=10.3.70.255"), "host"), "");
+        assert_eq!(strip_query_param(Some("host=192.168.1.100"), "host"), "");
     }
 }

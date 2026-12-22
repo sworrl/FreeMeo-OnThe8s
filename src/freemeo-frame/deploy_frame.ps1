@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory=$true)][string]$ApkPath,
-    [string]$FrameIp = "10.3.70.255",
+    [string]$FrameIp = "192.168.1.100",
     [int]$Port = 8088,
     [int]$InitialWaitSeconds = 15,
     [int]$TimeoutSeconds = 180

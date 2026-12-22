@@ -957,7 +957,7 @@ class PhotoManagerGui(QMainWindow):
         text = self.device_combo.currentText().strip()
         if not text:
             return ""
-        # Strip label suffix if present, e.g. "10.3.70.255:5555 (TCP/IP | model)"
+        # Strip label suffix if present, e.g. "192.168.1.100:5555 (TCP/IP | model)"
         serial = text.split(" (", 1)[0].strip()
         return normalize_device(serial)
 

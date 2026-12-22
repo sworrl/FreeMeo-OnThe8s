@@ -30,7 +30,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-PIPER = "/home/reaver/.local/bin/piper"
+PIPER = os.environ.get("PIPER_BIN", shutil.which("piper") or "piper")
 PIPER_MODEL = "/tmp/piper_models/hfc_male.onnx"
 RAW_DIR = Path("raw")
 

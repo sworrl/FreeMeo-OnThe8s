@@ -116,10 +116,10 @@ pre{background:#060b16;border:1px solid var(--border);border-radius:6px;padding:
 
     <div class="conn-group">
       <select id="saved-frames" title="Saved Frames"></select>
-      <input id="host-input" class="host-input" type="text" placeholder="10.3.70.255:8088">
+      <input id="host-input" class="host-input" type="text" placeholder="192.168.1.100:8088">
       <button id="btn-connect" onclick="connectHost()">Connect</button>
       <button class="ghost" onclick="saveCurrentFrame()">Save</button>
-      <input id="subnet-input" class="subnet-input" type="text" value="10.3.70.0/24" title="LAN Subnet">
+      <input id="subnet-input" class="subnet-input" type="text" value="192.168.1.0/24" title="LAN Subnet">
       <button class="ghost" id="btn-scan" onclick="scanLan()">Scan LAN</button>
     </div>
 
@@ -269,11 +269,11 @@ pre{background:#060b16;border:1px solid var(--border);border-radius:6px;padding:
           <div class="field-grid">
             <div>
               <label for="lat-input">Latitude</label>
-              <input id="lat-input" type="number" step="0.0001" value="39.7033" style="width:100%">
+              <input id="lat-input" type="number" step="0.0001" value="40.7128" style="width:100%">
             </div>
             <div>
               <label for="lon-input">Longitude</label>
-              <input id="lon-input" type="number" step="0.0001" value="-80.0682" style="width:100%">
+              <input id="lon-input" type="number" step="0.0001" value="-74.0060" style="width:100%">
             </div>
           </div>
           <div class="row" style="margin-top:10px">
@@ -361,11 +361,11 @@ const brightnessVal = document.getElementById('brightness-val');
 const volumeVal = document.getElementById('volume-val');
 
 let cfg = {
-  active_host: 'http://10.3.70.255:8088',
+  active_host: 'http://192.168.1.100:8088',
   saved_frames: [],
   view_mode: 'capture',
   capture_interval_ms: 1000,
-  last_subnet: '10.3.70.0/24',
+  last_subnet: '192.168.1.0/24',
 };
 let captureTimer = null;
 let captureInFlight = false;
@@ -951,7 +951,7 @@ async function init() {
     if (res.ok) cfg = await res.json();
   } catch (_) {}
   document.getElementById('host-input').value = cfg.active_host;
-  document.getElementById('subnet-input').value = cfg.last_subnet || '10.3.70.0/24';
+  document.getElementById('subnet-input').value = cfg.last_subnet || '192.168.1.0/24';
   document.getElementById('capture-rate').value = String(cfg.capture_interval_ms);
   renderSavedFrames();
   await setViewMode(cfg.view_mode || 'capture');

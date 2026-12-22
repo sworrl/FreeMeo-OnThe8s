@@ -31,9 +31,9 @@ Open `http://127.0.0.1:8089/` for the 1280x800 kiosk display (hotkeys: `P` photo
 ## Control a Live Frameo
 
 ```bash
-./target/release/freemeo status --host http://10.3.70.255:8088
-./target/release/freemeo plugins --host http://10.3.70.255:8088
-./target/release/freemeo ota path/to/app.apk --host http://10.3.70.255:8088
+./target/release/freemeo status --host http://192.168.1.100:8088
+./target/release/freemeo plugins --host http://192.168.1.100:8088
+./target/release/freemeo ota path/to/app.apk --host http://192.168.1.100:8088
 ```
 
 ## Android Cross-Compile (NDK 26.1 API 23)

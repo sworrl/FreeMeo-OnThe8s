@@ -265,7 +265,7 @@ class DeployTabController(
                 if (hasBundled) "Payload: Bundled clean FreeMeo-OnThe8s APK (${bundledSizeMb}MB, works offline)"
                 else "Payload: No bundled APK found - switch to GitHub Latest or Pick APK"
             ApkPayloadSource.GITHUB_LATEST ->
-                "Payload: Download latest release APK from github.com/sworrl/frameo-mod"
+                "Payload: Download latest release APK from github.com/sworrl/FreeMeo-OnThe8s"
             ApkPayloadSource.CUSTOM_URI -> {
                 val uri = pendingApkUri
                 if (uri != null) "Payload: Custom APK (${resolveFilename(uri) ?: "selected"})"

@@ -209,8 +209,8 @@ POST /api/pair/start        - begin FreeMeo Link pairing
 
 async fn handle_status(State(s): State<Arc<AppState>>) -> Json<Value> {
     let w = s.weather.current();
-    let lat = s.settings.get_f64("lat", 39.7033);
-    let lon = s.settings.get_f64("lon", -80.0682);
+    let lat = s.settings.get_f64("lat", 40.7128);
+    let lon = s.settings.get_f64("lon", -74.0060);
     Json(json!({
         "version": freemeo_core::COMPAT_API_VERSION,
         "rustVersion": freemeo_core::VERSION,
@@ -557,8 +557,8 @@ async fn handle_settings_set(
 
 async fn handle_location_get(State(s): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({
-        "lat": s.settings.get_f64("lat", 39.7033),
-        "lon": s.settings.get_f64("lon", -80.0682),
+        "lat": s.settings.get_f64("lat", 40.7128),
+        "lon": s.settings.get_f64("lon", -74.0060),
         "mode": s.settings.get_or("location_mode", "auto"),
     }))
 }
@@ -1539,8 +1539,8 @@ fn build_weather_initial_url(s: &AppState) -> String {
         "auto"
     };
     let ipgeo = if s.settings.get_or("ipgeo_enabled", "1") == "0" { "0" } else { "1" };
-    let lat = s.settings.get_f64("lat", 39.7033);
-    let lon = s.settings.get_f64("lon", -80.0682);
+    let lat = s.settings.get_f64("lat", 40.7128);
+    let lon = s.settings.get_f64("lon", -74.0060);
     let lat_lon_json = format!(r#"{{"lat":{lat},"lon":{lon}}}"#);
     format!(
         "/onthe8s/index.html?settings-kiosk-checkbox=true&settings-wide-checkbox=true&settings-mediaPlaying-boolean=false&settings-speed-select={speed}&settings-backgroundFormat-select={bg_fmt}&settings-nowPlayingModal-checkbox={now_playing}&settings-units-select=us&settings-refreshTime-select=300000&kiosk_music={music_flag}&kiosk_vol={music_vol}&kiosk_shuffle=1&kiosk_loc_mode={loc_mode}&kiosk_ipgeo={ipgeo}&settings-customFeedEnable-checkbox=true&settings-customFeed-string={feed}&hourly-checkbox=true&hourly-graph-checkbox=true&travel-checkbox=true&spc-outlook-checkbox=true&regional-forecast-checkbox=true&almanac-checkbox=true&webcam-checkbox=true&latLon={ll}",
@@ -1696,8 +1696,8 @@ async fn handle_android_bridge(State(s): State<Arc<AppState>>) -> Response {
     let version_json = serde_json::to_string(freemeo_core::COMPAT_API_VERSION)
         .unwrap_or_else(|_| "\"9.5.3\"".into());
     let night_mode = s.photos.is_night_mode();
-    let lat = s.settings.get_f64("lat", 39.7033);
-    let lon = s.settings.get_f64("lon", -80.0682);
+    let lat = s.settings.get_f64("lat", 40.7128);
+    let lon = s.settings.get_f64("lon", -74.0060);
     let windy_webcams = serde_json::to_string(&s.settings.get_or("windy_webcams_key", ""))
         .unwrap_or_else(|_| "\"\"".into());
     let windy_point = serde_json::to_string(&s.settings.get_or("windy_point_key", ""))

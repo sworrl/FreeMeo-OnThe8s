@@ -33,9 +33,9 @@ data class ConversionResult(
  * auto-plays them immediately while converting them to WebP in the background.
  */
 object FrameoConverter {
-    const val GITHUB_REPO_URL = "https://github.com/sworrl/frameo-mod"
-    const val GITHUB_RELEASES_URL = "https://github.com/sworrl/frameo-mod/releases/latest"
-    const val GITHUB_RELEASES_API = "https://api.github.com/repos/sworrl/frameo-mod/releases/latest"
+    const val GITHUB_REPO_URL = "https://github.com/sworrl/FreeMeo-OnThe8s"
+    const val GITHUB_RELEASES_URL = "https://github.com/sworrl/FreeMeo-OnThe8s/releases/latest"
+    const val GITHUB_RELEASES_API = "https://api.github.com/repos/sworrl/FreeMeo-OnThe8s/releases/latest"
     const val BUNDLED_ASSET_PATH = "payload/freemeo-onthe8s.apk"
     private const val REMOTE_TMP_APK = "/data/local/tmp/freemeo_onthe8s.apk"
     private const val FRAME_PKG = "com.onthe8s"

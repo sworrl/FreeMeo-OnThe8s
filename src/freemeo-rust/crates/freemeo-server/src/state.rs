@@ -107,8 +107,8 @@ impl AppState {
                         info!("Auto-detected frame location via IP: {det_lat:.4}, {det_lon:.4}");
                     }
                 }
-                let lat = s.settings.get_f64("lat", 39.7033);
-                let lon = s.settings.get_f64("lon", -80.0682);
+                let lat = s.settings.get_f64("lat", 40.7128);
+                let lon = s.settings.get_f64("lon", -74.0060);
                 let _ = s.weather.refresh_if_needed(&s.http, lat, lon, false).await;
                 let _ = s.space_weather.fetch(&s.http).await;
                 tokio::time::sleep(Duration::from_secs(600)).await;

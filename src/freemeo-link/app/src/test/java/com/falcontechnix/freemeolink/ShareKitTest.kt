@@ -18,7 +18,7 @@ class ShareKitTest {
             frameId = "fid999",
         )
         val text = ShareKitDialog.buildInviteText("Mom's Frame", "192.168.1.44", 8088, link)
-        assertTrue(text.contains("https://github.com/sworrl/frameo-mod/releases/latest"))
+        assertTrue(text.contains("https://github.com/sworrl/FreeMeo-OnThe8s/releases/latest"))
         assertTrue(text.contains("freemeo://pair?id=abc123&code=654321&ip=192.168.1.44&port=8088&fid=fid999"))
         assertTrue(text.contains("192.168.1.44:8088"))
         assertTrue(text.contains("654321"))

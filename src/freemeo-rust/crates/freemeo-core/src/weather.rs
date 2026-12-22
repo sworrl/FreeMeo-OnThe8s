@@ -144,7 +144,7 @@ impl Default for WeatherSnapshot {
     fn default() -> Self {
         let now = Local::now();
         let offset = now.offset().local_minus_utc() / 60;
-        let (sr, ss) = celestial::solar_times_local_minutes(39.7033, -80.0682, now.date_naive(), offset);
+        let (sr, ss) = celestial::solar_times_local_minutes(40.7128, -74.0060, now.date_naive(), offset);
         Self {
             temp: String::new(),
             temp_f: 0.0,
@@ -227,8 +227,8 @@ impl WeatherCache {
         lon: f64,
         force: bool,
     ) -> WeatherSnapshot {
-        let lat = if lat.is_finite() { lat.clamp(-90.0, 90.0) } else { 39.7033 };
-        let lon = if lon.is_finite() { lon.clamp(-180.0, 180.0) } else { -80.0682 };
+        let lat = if lat.is_finite() { lat.clamp(-90.0, 90.0) } else { 40.7128 };
+        let lon = if lon.is_finite() { lon.clamp(-180.0, 180.0) } else { -74.0060 };
         let (need_weather, need_radar, need_quakes, prev_pressure, mut snap) = {
             let guard = self.inner.read().ok();
             match guard {

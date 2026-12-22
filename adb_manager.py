@@ -100,7 +100,7 @@ def load_config():
                 return json.load(f)
         except:
             pass
-    return {"recent_devices": [], "last_subnet": "10.3.70.0/24"}
+    return {"recent_devices": [], "last_subnet": "192.168.1.0/24"}
 
 def save_config(config):
     """Saves persistent user settings."""
@@ -752,7 +752,7 @@ def run_cli(argv):
     p_connect.add_argument("device", help=DEVICE_HELP)
 
     p_scan = sub.add_parser("scan", help="Scan subnet for open adb tcp port")
-    p_scan.add_argument("--subnet", default=load_config().get("last_subnet", "10.3.70.0/24"))
+    p_scan.add_argument("--subnet", default=load_config().get("last_subnet", "192.168.1.0/24"))
     p_scan.add_argument("--port", type=int, default=5555)
 
     p_probe = sub.add_parser("probe", help="Probe installed APK/package inventory on a target device")
@@ -943,7 +943,7 @@ def parse_gui_args(argv):
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--device", help="Preselect device (IP or IP:PORT)")
     parser.add_argument("--apk", help="Preload APK path")
-    parser.add_argument("--scan", help="Start with subnet scan (e.g. 10.3.70.0/24)")
+    parser.add_argument("--scan", help="Start with subnet scan (e.g. 192.168.1.0/24)")
     parser.add_argument("--probe", action="store_true", help="Auto-start probe after GUI opens")
     parser.add_argument("--install", action="store_true", help="Auto-start install after GUI opens")
     args, _ = parser.parse_known_args(argv)
@@ -1306,7 +1306,7 @@ class AdbGui(QMainWindow):
         # Direct connect row
         connect_row = QHBoxLayout()
         self.device_input = QLineEdit("")
-        self.device_input.setPlaceholderText("USB serial, emulator-5554, or 10.3.70.255:5555")
+        self.device_input.setPlaceholderText("USB serial, emulator-5554, or 192.168.1.100:5555")
         self.connect_btn = QPushButton("Connect")
         self.connect_btn.clicked.connect(self.start_connect)
         connect_row.addWidget(QLabel("Device:"))
@@ -1316,7 +1316,7 @@ class AdbGui(QMainWindow):
 
         # Subnet / Scan row
         top = QHBoxLayout()
-        self.subnet_input = QLineEdit(self.config.get("last_subnet", "10.3.70.0/24"))
+        self.subnet_input = QLineEdit(self.config.get("last_subnet", "192.168.1.0/24"))
         self.refresh_devices_btn = QPushButton("Refresh Devices")
         self.refresh_devices_btn.clicked.connect(self.start_refresh_devices)
         self.scan_btn = QPushButton("Scan")

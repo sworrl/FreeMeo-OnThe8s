@@ -8,7 +8,7 @@ use freemeo_server::{AppState, ServerConfig};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
-const DEFAULT_HOST: &str = "http://10.3.70.255:8088";
+const DEFAULT_HOST: &str = "http://127.0.0.1:8088";
 
 #[derive(Parser)]
 #[command(name = "freemeo", version = freemeo_core::VERSION, about = "FreeMeo: OnThe8s multi-platform daemon and frame controller")]
