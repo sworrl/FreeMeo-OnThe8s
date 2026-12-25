@@ -37,6 +37,7 @@ class MainActivity : AppCompatActivity() {
     private val voiceStitcher = VoiceStitcher()
     private var photoCacheWorker: PhotoCacheWorker? = null
     private var frameoPhotoMigrator: FrameoPhotoMigrator? = null
+    private var autoUpdater: AutoUpdater? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var showingControl = false
     private var longPressDown = false
@@ -188,7 +189,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         Thread {
-            val uiVersionCode = 978
+            val uiVersionCode = 979
             val voiceVersionCode = 961
             val assetsDir = AssetExtractor.ensureUiAssetsExtracted(this, uiVersionCode)
             currentVoiceAssetsDir = File(assetsDir, "voice")
@@ -213,6 +214,10 @@ class MainActivity : AppCompatActivity() {
             }
             // Seamlessly migrate any existing stock Frameo photos into lightweight WebP.
             frameoPhotoMigrator = FrameoPhotoMigrator(photosDir, dataDir).apply {
+                start()
+            }
+            // Check GitHub Releases at boot + every 12 hours (>= once per day) for OTA updates.
+            autoUpdater = AutoUpdater(this, uiVersionCode).apply {
                 start()
             }
 
@@ -636,6 +641,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         pollingActive = false
+        autoUpdater?.stop()
         frameoPhotoMigrator?.stop()
         photoCacheWorker?.stop()
         voiceStitcher.stop()
