@@ -1,6 +1,8 @@
 package com.falcontechnix.freemeolink
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -32,12 +34,42 @@ object FrameoAdbScanner {
     private const val TCP_TIMEOUT_MS = 350
     private const val THREAD_POOL_SIZE = 48
 
-    fun detectSubnetPrefix(): String? {
+    fun detectSubnetPrefix(context: Context? = null): String? {
+        if (context != null) {
+            try {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                if (cm != null) {
+                    for (net in cm.allNetworks) {
+                        val caps = cm.getNetworkCapabilities(net) ?: continue
+                        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
+                        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                        val lp = cm.getLinkProperties(net) ?: continue
+                        for (la in lp.linkAddresses) {
+                            val addr = la.address
+                            if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
+                                val parts = addr.hostAddress?.split(".") ?: continue
+                                if (parts.size == 4) {
+                                    return "${parts[0]}.${parts[1]}.${parts[2]}"
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
         return try {
             val ifaces = Collections.list(NetworkInterface.getNetworkInterfaces())
             val ordered = ifaces.sortedByDescending { it.name.startsWith("wlan") }
             for (iface in ordered) {
-                if (!iface.isUp || iface.isLoopback) continue
+                val name = iface.name.lowercase()
+                if (!iface.isUp || iface.isLoopback || iface.isPointToPoint) continue
+                if (name.startsWith("tun") || name.startsWith("tap") || name.startsWith("ppp") ||
+                    name.startsWith("wg") || name.startsWith("tailscale") || name.startsWith("rmnet") ||
+                    name.startsWith("v4-rmnet") || name.startsWith("ccmni")
+                ) {
+                    continue
+                }
                 for (addr in Collections.list(iface.inetAddresses)) {
                     if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
                         val parts = addr.hostAddress?.split(".") ?: continue
@@ -58,7 +90,7 @@ object FrameoAdbScanner {
         extraHosts: List<String> = emptyList(),
         onProgress: ((checked: Int, total: Int) -> Unit)? = null,
     ): List<DiscoveredAdbDevice> {
-        val prefix = detectSubnetPrefix()
+        val prefix = detectSubnetPrefix(context)
         val candidates = LinkedHashSet<String>()
         if (prefix != null) {
             for (hostNum in 1..254) {

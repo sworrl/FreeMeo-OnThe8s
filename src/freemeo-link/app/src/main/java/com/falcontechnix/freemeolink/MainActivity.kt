@@ -2841,19 +2841,45 @@ class MainActivity : AppCompatActivity() {
 
     private fun localIpv4Info(): LocalIpv4Info? {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        // Prefer the physical Wi-Fi LAN interface and ignore VPN tunnels (tun0/wg/tailscale).
+        for (net in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(net) ?: continue
+            if (!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) continue
+            if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue
+            val props = cm.getLinkProperties(net) ?: continue
+            props.linkAddresses.forEach { link ->
+                val address = link.address
+                if (address is Inet4Address && !address.isLoopbackAddress && address.isSiteLocalAddress) {
+                    return LocalIpv4Info(address.hostAddress.orEmpty(), link.prefixLength)
+                }
+            }
+        }
+
         val activeNetwork = cm.activeNetwork
-        val props = cm.getLinkProperties(activeNetwork)
-        props?.linkAddresses?.forEach { link ->
-            val address = link.address
-            if (address is Inet4Address && !address.isLoopbackAddress) {
-                return LocalIpv4Info(address.hostAddress.orEmpty(), link.prefixLength)
+        val activeCaps = cm.getNetworkCapabilities(activeNetwork)
+        if (activeCaps == null || !activeCaps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
+            val props = cm.getLinkProperties(activeNetwork)
+            props?.linkAddresses?.forEach { link ->
+                val address = link.address
+                if (address is Inet4Address && !address.isLoopbackAddress && address.isSiteLocalAddress) {
+                    return LocalIpv4Info(address.hostAddress.orEmpty(), link.prefixLength)
+                }
             }
         }
 
         val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            .sortedByDescending { it.name.startsWith("wlan") }
         interfaces.forEach { iface ->
+            val name = iface.name.lowercase()
+            if (!iface.isUp || iface.isLoopback || iface.isPointToPoint) return@forEach
+            if (name.startsWith("tun") || name.startsWith("tap") || name.startsWith("ppp") ||
+                name.startsWith("wg") || name.startsWith("tailscale") || name.startsWith("rmnet") ||
+                name.startsWith("v4-rmnet") || name.startsWith("ccmni")
+            ) {
+                return@forEach
+            }
             iface.inetAddresses.toList().forEach { address ->
-                if (address is Inet4Address && !address.isLoopbackAddress) {
+                if (address is Inet4Address && !address.isLoopbackAddress && address.isSiteLocalAddress) {
                     return LocalIpv4Info(address.hostAddress.orEmpty(), 24)
                 }
             }

@@ -3,7 +3,7 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
-def freemeoVersionCode = 11
+def freemeoVersionCode = 12
 def freemeoVersionName = "2.2.0"
 
 android {
